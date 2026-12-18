@@ -195,7 +195,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v15</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v16</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -224,7 +224,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v15</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v16</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -268,7 +268,7 @@
 /* ============ Zustand ============ */
 const metrics = {            // Rohwerte (null = keine Daten)
   speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, odo:null,
-  tMin:null, tMax:null, energy:null, capObd:null
+  tMin:null, tMax:null, energy:null, capObd:null, chgI:null, chgPow:null
 };
 const mts = {};              // Zeitstempel (ms) der letzten gültigen Messung je Wert – erkennt veraltete Daten (Auto aus)
 const isFresh = (k, ms = 8000) => { const t = mts[k]; return t != null && (demoTimer != null || Date.now() - t <= ms); };
@@ -491,7 +491,8 @@ const TILES = [
   ["cost", "Kosten Fahrt",    "€"],
   ["c100", "Kosten/100 km",   "€"],
   ["temp", "Akku",            "°C"],
-  ["odo",  "Kilometerstand",  "km"]
+  ["odo",  "Kilometerstand",  "km"],
+  ["chg",  "Laden möglich", "kW"]
 ];
 $("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
 
@@ -609,6 +610,7 @@ function renderDigital(){
   setT("t_cost", nf(tripCost(trip), 2));
   setT("t_c100", trip.dist >= 1 && avg != null && avg > 0 ? nf(avg * lossF() * priceEur(), 2) : "–");
   setT("t_temp", ti ? ti.text : "–");
+  setT("t_chg", metrics.chgPow != null && metrics.chgPow >= 0 && metrics.chgPow <= 400 ? String(Math.round(metrics.chgPow)) : "–");
   setT("t_odo", metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE"));
   setC($dBatt.tile_temp, "old", ti != null && !isFresh(metrics.tMin != null ? "tMin" : "batTemp", 120000));
   setC($dBatt.tile_odo, "old", metrics.odo != null && !isFresh("odo", 1800000));
@@ -683,7 +685,7 @@ function startDemo(){
     metrics.speed = Math.max(0, v); metrics.power = power; metrics.soc = soc;
     metrics.batTemp = 24 + t*0.02; metrics.voltage = 380 + 15*Math.sin(t/20) - power*0.04;
     metrics.current = power*1000/metrics.voltage; metrics.range = soc*4.7; metrics.odo = 12345 + t/360;
-    metrics.tMin = metrics.batTemp - 1.5; metrics.tMax = metrics.batTemp + 1.5; metrics.energy = soc/100*cfg.cap; metrics.capObd = 77;
+    metrics.tMin = metrics.batTemp - 1.5; metrics.tMax = metrics.batTemp + 1.5; metrics.energy = soc/100*cfg.cap; metrics.capObd = 77; metrics.chgI = 190; metrics.chgPow = metrics.voltage * 190 / 1000;
     const ts = Date.now(); for (const k in metrics) mts[k] = ts;
   }, 100);
 }
@@ -796,6 +798,8 @@ const STD_PIDS = [
   // opt:true = am ID.7 noch nicht bestätigt → bei NO DATA wachsende Pause (bremst Speed nicht dauerhaft aus)
   {key:"tMax",    header:null, cmd:"221E0E", formula:"((A*256+B)<<16>>16)/64",                every:8, opt:true},
   {key:"tMin",    header:null, cmd:"221E0F", formula:"((A*256+B)<<16>>16)/64",                every:8, opt:true},
+  // Max. Ladestrom laut Batteriemanagement (OBDb ID4_HVBAT_I_LIM_CHG, ÷5 A) → mögliche Ladeleistung = Spannung × Strom
+  {key:"chgI",    header:null, cmd:"221E1B", formula:"(A*256+B)/5",                           every:8, opt:true},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
   // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
   {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
@@ -865,6 +869,7 @@ async function initAndPoll(){
 function derive(){
   // Leistung gilt nur so lange als frisch wie der ältere ihrer beiden Messwerte
   if (metrics.voltage != null && metrics.current != null){ metrics.power = metrics.voltage * metrics.current / 1000; mts.power = Math.min(mts.voltage ?? 0, mts.current ?? 0); }
+  if (metrics.voltage != null && metrics.chgI != null) metrics.chgPow = metrics.voltage * metrics.chgI / 1000;
 }
 
 async function connect(kind){
