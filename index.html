@@ -230,7 +230,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v27</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v28</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -259,7 +259,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v27</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v28</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -470,7 +470,7 @@ const TILES = [
   ["cost", "Kosten Fahrt",    "€"],
   ["c100", "Kosten/100 km",   "€"],
   ["temp", "Akku",            "°C"],
-  ["chg",  "Laden möglich", "kW"]
+  ["chg",  "Ladeleistung", "kW"]
 ];
 $("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"||k==="temp"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
 
