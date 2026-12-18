@@ -1,27 +1,116 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>ID.7 Live-Tacho (OBD2)</title>
-<meta name="claude:search" content="Live-Tacho-Dashboard für Elektroautos mit OBD2-ELM327-Adapter. Zeigt Geschwindigkeit als großen Tacho, dazu Leistung, Ladestand und Batterietemperatur als Rundinstrumente. Enthält Demo-Modus, Bluetooth-LE- und WebSocket-Anbindung sowie eine editierbare PID-Tabelle. Dunkles Cockpit-Design.">
+<meta name="claude:search" content="Live-Dashboard für Elektroautos mit OBD2-ELM327-Adapter. Moderne digitale Ansicht im Soft-UI-Stil (hell/dunkel) mit großer Geschwindigkeit, Leistung, Akku-Balken mit Ladelimit, Reichweite, Verbrauch und Fahrtkosten, dazu klassische Tacho-Ansicht. Enthält Demo-Modus, Bluetooth-LE- und WebSocket-Anbindung, Einstellungen und eine editierbare PID-Tabelle.">
 <style>
+  /* ---------- Theme (Soft UI): Auto / Hell / Dunkel ---------- */
   :root{
-    --bg:#06080c; --panel:#0e131b; --line:#1d2633; --txt:#e8eef7; --dim:#6b7a90;
-    --accent:#35c6ff; --regen:#38e08a; --warn:#ffb020; --bad:#ff5468;
+    --bg:#E4E8E5; --surf:#E4E8E5; --sh-l:#FFFFFF; --sh-d:rgba(160,172,165,.65);
+    --track:#D3D9D5; --track2:#C8CFCA; --ink:#1C2120; --dim:#5C6661;
+    --acc:#2FA862; --accTxt:#1B7A44; --ok:#3DB874; --mid:#F2B705; --midTxt:#9A7300; --bad:#E5483D;
+    --num:ui-rounded,"SF Pro Rounded",-apple-system,system-ui,"Segoe UI",Roboto,sans-serif;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme=light]){
+      --bg:#232726; --surf:#262B29; --sh-l:rgba(255,255,255,.045); --sh-d:rgba(0,0,0,.55);
+      --track:#191C1B; --track2:#121514; --ink:#ECEFED; --dim:#8E9893; --midTxt:#F2B705; --accTxt:#2FA862;
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme=dark]{
+    --bg:#232726; --surf:#262B29; --sh-l:rgba(255,255,255,.045); --sh-d:rgba(0,0,0,.55);
+    --track:#191C1B; --track2:#121514; --ink:#ECEFED; --dim:#8E9893; --midTxt:#F2B705; --accTxt:#2FA862;
+    color-scheme:dark;
   }
   *{box-sizing:border-box;margin:0;padding:0}
-  html,body{height:100%;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+  html,body{height:100%;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
   body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-  header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
-  .dot{width:10px;height:10px;border-radius:50%;background:var(--bad);box-shadow:0 0 8px currentColor;color:var(--bad);flex:0 0 auto}
-  .dot.on{background:var(--regen);color:var(--regen)}
-  .dot.demo{background:var(--warn);color:var(--warn)}
+  [hidden]{display:none!important}
+
+  /* ---------- Header ---------- */
+  header{display:flex;align-items:center;gap:8px;padding:6px 12px;min-height:46px;flex:0 0 auto;background:var(--bg)}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--bad);box-shadow:0 0 7px currentColor;color:var(--bad);flex:0 0 auto}
+  .dot.on{background:var(--ok);color:var(--ok)}
+  .dot.demo{background:var(--mid);color:var(--mid)}
   #status{font-size:13px;color:var(--dim);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  button{font:inherit;font-size:13px;font-weight:600;color:var(--txt);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer}
-  button:active{transform:scale(.97)}
-  button.primary{background:var(--accent);color:#04121a;border-color:var(--accent)}
-  main{flex:1;min-height:0;display:grid;gap:10px;padding:10px;grid-template-columns:1fr 1.5fr 1fr;grid-template-areas:"pow speed soc"}
+  button{font:inherit;font-size:13px;font-weight:600;color:var(--ink);background:var(--surf);border:0;border-radius:12px;height:36px;min-width:40px;padding:0 12px;cursor:pointer;white-space:nowrap;
+    box-shadow:-3px -3px 7px var(--sh-l),3px 3px 8px var(--sh-d)}
+  button:active{box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);transform:scale(.98)}
+  header button{flex:0 0 auto}
+  #bConnect{color:var(--accTxt)}
+  button.primary{background:var(--acc);color:#0B2417}
+  button.danger{color:var(--bad)}
+
+  /* ---------- Digital-Ansicht ---------- */
+  #digi{flex:1;min-height:0;display:grid;gap:12px;padding:6px 18px 16px;overflow:visible;
+    grid-template-columns:1.1fr 1fr 1.05fr;grid-template-rows:auto minmax(0,1fr);
+    grid-template-areas:"hero hero hero" "speed mid tiles"}
+  .num{font-family:var(--num);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1}
+  .lb{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:600;white-space:nowrap}
+  .sc{background:var(--surf);border-radius:22px;box-shadow:-5px -5px 12px var(--sh-l),6px 6px 14px var(--sh-d);padding:10px 16px;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}
+  .row2{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+  .unit{font-size:.36em;font-weight:600;color:var(--dim);margin-left:.3em;letter-spacing:.02em}
+  .old{opacity:.55}
+
+  #hero{grid-area:hero;display:flex;align-items:center;gap:10px;font-size:21px;font-weight:600;min-height:28px;min-width:0}
+  #hero i{width:10px;height:10px;border-radius:50%;flex:0 0 auto;background:var(--dim)}
+  #heroTxt{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  #dSpeedC{grid-area:speed}
+  #dSpeedC .big{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;font-size:clamp(90px,min(15vw,48vh),210px);white-space:nowrap}
+  #dMid{grid-area:mid;display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
+  #dPowC{flex:1;justify-content:space-between}
+  #dAkkuC{flex:1.35;justify-content:space-between}
+  #dPowW{font-size:clamp(34px,min(7vw,12vh),72px);white-space:nowrap}
+  .pbar{position:relative;height:12px;border-radius:99px;background:var(--track);box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);overflow:hidden}
+  .pbar i{position:absolute;top:3px;bottom:3px;border-radius:99px;background-color:var(--ink);opacity:.85}
+  .pbar .zero{position:absolute;top:0;bottom:0;width:2px;left:26.67%;background:var(--dim);opacity:.7}
+  .akhead{display:flex;justify-content:space-between;align-items:flex-end;gap:8px}
+  .akhead>div{min-width:0}
+  #dSocW{font-size:clamp(34px,min(7vw,12vh),64px);white-space:nowrap}
+  #dRangeW{text-align:right;font-size:clamp(20px,min(4.2vw,7.2vh),38px);white-space:nowrap}
+  .batt{position:relative;height:30px;border-radius:10px;background:var(--track2);margin:17px 10px 0 0;
+    box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l)}
+  .batt::after{content:"";position:absolute;right:-9px;top:30%;bottom:30%;width:6px;border-radius:0 4px 4px 0;background:var(--track2)}
+  .fill{position:absolute;left:3px;top:3px;bottom:3px;width:calc((100% - 6px) * var(--s,0) / 100);border-radius:7px;background-color:var(--ok);transition:background-color .3s}
+  .lim{position:absolute;left:calc(3px + (100% - 6px) * var(--l,80) / 100);top:-4px;bottom:-4px;width:3px;margin-left:-1.5px;border-radius:2px;background:var(--ink);opacity:.8}
+  .lim::before{content:attr(data-l);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font-size:10px;font-weight:600;line-height:1;padding-bottom:2px;color:var(--dim)}
+  #dFoot{font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:6px}
+
+  #dTiles{grid-area:tiles;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(0,1fr));gap:10px}
+  .st{background:var(--track);border-radius:16px;box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);padding:5px 10px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:3px;overflow:hidden}
+  .st .lb{font-size:10px;letter-spacing:.05em;overflow:hidden;text-overflow:ellipsis}
+  .st .num{font-size:clamp(17px,3.5vh,24px);white-space:nowrap}
+  .st .num small{font-size:.5em;font-weight:600;color:var(--dim);margin-left:.25em;letter-spacing:.02em}
+
+  @media (max-aspect-ratio:1/1){
+    #digi{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(auto,1fr);align-content:start;gap:10px;padding:0 16px 12px;
+      grid-template-areas:"hero" "speed" "mid" "tiles"}
+    #dMid,#dSpeedC,#dTiles{min-height:auto}
+    #status{font-size:12px}
+    #hero{font-size:15px;min-height:24px}
+    #dSpeedC{padding:8px 16px 6px}
+    #dSpeedC .big{font-size:clamp(100px,31vw,160px);padding:2px 0}
+    #dMid{gap:10px}
+    #dPowC{flex:none;gap:6px}
+    #dAkkuC{flex:none;gap:2px}
+    #dPowW,#dSocW{font-size:clamp(40px,11.5vw,56px)}
+    #dRangeW{font-size:clamp(24px,7.5vw,34px)}
+    .batt{height:36px}
+    #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(46px,1fr));gap:8px}
+    .st .num{font-size:clamp(21px,6vw,26px)}
+  }
+
+  /* ---------- Tacho-Ansicht: bleibt immer dunkel ---------- */
+  #tacho{flex:1;min-height:0;display:grid;gap:10px;padding:10px;grid-template-columns:1fr 1.5fr 1fr;grid-template-areas:"pow speed soc";
+    background:#06080c;color:#e8eef7;
+    --bg:#06080c; --panel:#0e131b; --line:#1d2633; --txt:#e8eef7; --dim:#6b7a90;
+    --accent:#35c6ff; --regen:#38e08a; --warn:#ffb020; --bad:#ff5468}
   .card{background:radial-gradient(120% 120% at 50% 0%,#121a26 0%,var(--panel) 60%);border:1px solid var(--line);border-radius:20px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:0;min-width:0;padding:8px;position:relative}
   #cPow{grid-area:pow} #cSpeed{grid-area:speed} #cSoc{grid-area:soc}
   .card svg{width:100%;height:100%;min-height:0;display:block}
@@ -31,60 +120,45 @@
   .mini b{display:block;font-size:clamp(14px,2.2vw,20px);font-variant-numeric:tabular-nums}
   .mini span{font-size:10px;white-space:nowrap;color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
   @media (max-aspect-ratio:1/1){
-    main{grid-template-columns:1fr 1fr;grid-template-rows:1.6fr 1fr;grid-template-areas:"speed speed" "pow soc"}
+    #tacho{grid-template-columns:1fr 1fr;grid-template-rows:1.6fr 1fr;grid-template-areas:"speed speed" "pow soc"}
   }
-  dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:18px;padding:18px;width:min(560px,94vw);max-height:90vh;overflow:auto;margin:auto}
-  dialog::backdrop{background:rgba(0,0,0,.7)}
-  dialog h2{font-size:17px;margin-bottom:8px}
-  dialog p,dialog li{font-size:13px;line-height:1.5;color:#b9c5d6}
-  dialog ul{margin:6px 0 10px 18px}
-  label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
-  input,textarea{width:100%;background:#080b10;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px;font:13px ui-monospace,Menlo,monospace;-webkit-user-select:text;user-select:text}
-  textarea{min-height:150px}
-  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-  code{background:#080b10;padding:1px 5px;border-radius:5px;font-size:12px}
-  #log{font:11px ui-monospace,Menlo,monospace;color:#7d8da3;max-height:120px;overflow:auto;white-space:pre-wrap;margin-top:8px;-webkit-user-select:text;user-select:text}
 
-  [hidden]{display:none!important}
-  #digi{flex:1;min-height:0;display:grid;gap:10px;padding:10px;overflow:auto;
-    grid-template-columns:1.15fr 1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr) auto;
-    grid-template-areas:"speed power" "speed soc" "tiles tiles"}
-  .dc{background:radial-gradient(120% 120% at 50% 0%,#121a26 0%,var(--panel) 60%);border:1px solid var(--line);border-radius:20px;padding:6px 16px;display:flex;flex-direction:column;justify-content:center;min-height:0;min-width:0;position:relative;overflow:hidden}
-  .dc .lbl{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);font-weight:600}
-  .dc .val{font-weight:800;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.02em}
-  .dc .val small{font-size:.28em;font-weight:600;color:var(--dim);margin-left:.25em;letter-spacing:.02em}
-  #dSpeedC{grid-area:speed;align-items:flex-start}
-  #dSpeedC .val{font-size:clamp(70px,min(24vw,38vh),240px);white-space:nowrap}
-  #dPowC{grid-area:power} #dSocC{grid-area:soc}
-  #dPowC .val,#dSocC .val{font-size:clamp(34px,min(8vw,11vh),96px)}
-  .row2{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-  .bar{position:relative;height:clamp(10px,2vh,18px);background:#1a2230;border-radius:99px;margin-top:6px;overflow:hidden}
-  .bar i{position:absolute;top:0;bottom:0;border-radius:99px;transition:background .3s}
-  .bar .zero{position:absolute;top:-2px;bottom:-2px;width:2px;background:#566379;left:26.67%}
-  #dTiles{grid-area:tiles;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-  .tile{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:6px 12px;min-width:0}
-  @media (max-height:450px){ .tile .val{font-size:22px} #digi{gap:8px;padding:8px} #dTiles{gap:8px} }
-  .tile .lbl{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:600;white-space:nowrap}
-  .tile .val{font-size:clamp(20px,4.2vh,32px);font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px;white-space:nowrap}
-  .tile .val small{font-size:.5em;font-weight:600;color:var(--dim);margin-left:.25em}
-  .tile.btn{display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--dim);font-weight:600;font-size:13px}
-  @media (max-aspect-ratio:1/1){
-    #digi{grid-template-columns:1fr;grid-template-rows:auto auto auto auto;grid-template-areas:"speed" "power" "soc" "tiles"}
-    #dSpeedC{align-items:center;text-align:center;padding:14px}
-    #dSpeedC .val{font-size:clamp(100px,34vw,200px)}
-    #dPowC .val,#dSocC .val{font-size:clamp(48px,13vw,84px)}
-    #dTiles{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .tile .val{font-size:clamp(24px,7vw,34px)}
-  }
+  /* ---------- Dialoge ---------- */
+  dialog{background:var(--bg);color:var(--ink);border:0;border-radius:24px;padding:20px;width:min(560px,94vw);max-height:90vh;overflow:auto;margin:auto;
+    box-shadow:-6px -6px 16px var(--sh-l),8px 8px 20px var(--sh-d)}
+  dialog::backdrop{background:rgba(15,19,17,.6)}
+  dialog h2{font-size:17px;margin-bottom:8px}
+  dialog p,dialog li{font-size:13px;line-height:1.5;color:var(--dim)}
+  dialog ul{margin:6px 0 10px 18px}
+  dialog a{color:var(--dim)}
+  label{display:block;font-size:12px;color:var(--dim);margin:12px 0 4px;font-weight:600}
+  input,textarea{width:100%;background:var(--track);color:var(--ink);border:0;border-radius:12px;padding:10px;font:13px ui-monospace,Menlo,monospace;-webkit-user-select:text;user-select:text;
+    box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);outline:none}
+  input:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:1px}
+  input.n{font:600 16px var(--num)}
+  input[type=checkbox]{width:20px;height:20px;padding:0;accent-color:var(--acc);flex:0 0 auto}
+  textarea{min-height:150px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  .chk{display:flex;align-items:center;gap:10px;margin:14px 0 0;font-size:13px;color:var(--ink);font-weight:500}
+  code{background:var(--track);padding:1px 5px;border-radius:5px;font-size:12px}
+  #log{font:11px ui-monospace,Menlo,monospace;color:var(--dim);max-height:120px;overflow:auto;white-space:pre-wrap;margin-top:10px;-webkit-user-select:text;user-select:text}
+  .hint{font-size:12px;color:var(--dim);margin-top:4px;min-height:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .hint i{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--dim)}
+  .hint button{height:26px;font-size:12px;padding:0 10px;border-radius:9px;min-width:0}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+  #lastBox{margin-top:14px;padding:10px 12px;border-radius:14px;background:var(--track);box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);font-size:13px;color:var(--ink);line-height:1.5}
+  #lastBox b{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);display:block}
 </style>
 </head>
 <body>
 <header>
   <div class="dot" id="dot"></div>
   <div id="status">Nicht verbunden</div>
-  <button id="bConnect" class="primary">Verbinden</button>
+  <button id="bConnect">Verbinden</button>
+  <button id="bCfg" title="Einstellungen" aria-label="Einstellungen">⚙</button>
+  <button id="bTheme" title="Darstellung: Auto" aria-label="Darstellung wechseln"><svg width="16" height="16" viewBox="0 0 16 16" style="display:block;margin:auto"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 1.8a6.2 6.2 0 0 0 0 12.4z" fill="currentColor"/></svg></button>
   <button id="bView" title="Ansicht wechseln">Tacho</button>
-  <button id="bFull" title="Vollbild">⛶</button>
+  <button id="bFull" title="Vollbild" aria-label="Vollbild">⛶</button>
 </header>
 
 <main id="tacho" hidden>
@@ -97,28 +171,34 @@
 </main>
 
 <main id="digi">
-  <section class="dc" id="dSpeedC">
-    <div class="lbl">Geschwindigkeit</div>
-    <div class="val" style="margin-top:6px"><span id="dSpeed">–</span><small>km/h</small></div>
+  <div id="hero"><i id="heroDot"></i><span id="heroTxt"></span></div>
+  <section class="sc" id="dSpeedC">
+    <div class="lb">km/h</div>
+    <div class="big num"><span id="dSpeed">–</span></div>
   </section>
-  <section class="dc" id="dPowC">
-    <div class="row2"><div class="lbl">Leistung</div><div class="lbl" id="dPowState">–</div></div>
-    <div class="val" style="margin-top:6px"><span id="dPow">–</span><small>kW</small></div>
-    <div class="bar"><i id="dPowBar"></i><span class="zero"></span></div>
-  </section>
-  <section class="dc" id="dSocC">
-    <div class="row2"><div class="lbl">Ladestand</div><div class="lbl" id="dRange">Reichweite – km</div></div>
-    <div class="val" style="margin-top:6px"><span id="dSoc">–</span><small>%</small></div>
-    <div class="bar"><i id="dSocBar" style="left:0"></i></div>
-  </section>
+  <div id="dMid">
+    <section class="sc" id="dPowC">
+      <div class="row2"><div class="lb">Leistung</div><div class="lb" id="dPowState">–</div></div>
+      <div class="num" id="dPowW"><span id="dPow">–</span><span class="unit">kW</span></div>
+      <div class="pbar"><i id="dPowBar"></i><span class="zero"></span></div>
+    </section>
+    <section class="sc" id="dAkkuC">
+      <div class="akhead">
+        <div><div class="lb">Akku</div><div class="num" id="dSocW"><span id="dSoc">–</span><span class="unit">%</span></div></div>
+        <div><div class="lb" style="text-align:right">Reichweite</div><div class="num" id="dRangeW"><span id="dRange">–</span><span class="unit">km</span></div></div>
+      </div>
+      <div class="batt" id="dBatt"><i class="fill" id="dFill"></i><b class="lim" id="dLim" data-l="80"></b></div>
+      <div id="dFoot">–</div>
+    </section>
+  </div>
   <section id="dTiles"></section>
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v11</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v12</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
-  <p id="err" style="color:#ff8a98;font-weight:600;margin-top:8px"></p>
+  <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
   <div class="row">
     <button id="bDemo" class="primary">▶ Demo starten</button>
     <button id="bBle">Bluetooth-LE-Adapter</button>
@@ -131,11 +211,10 @@
   <p style="margin-top:6px">Felder: <code>key</code> (speed, soc, power, batTemp, voltage, current, range), <code>header</code> (z. B. 7E5), <code>cmd</code> (z. B. 22028C), <code>formula</code> (JS mit A, B, C, D = Antwortbytes).</p>
   <div class="row">
     <button id="bSavePid">PIDs speichern</button>
-    <button id="tReset">Fahrtdaten zurücksetzen</button>
     <button id="bClose">Schließen</button>
   </div>
   <div id="log"></div>
-  <p style="margin-top:12px;font-size:11px;color:#6b7a90">PID-Definitionen für die MEB-Plattform: <a href="https://github.com/OBDb" style="color:#6b7a90">OBDb</a> (CC BY-SA 4.0) und <a href="https://github.com/meatpiHQ/wican-fw" style="color:#6b7a90">WiCAN</a>.</p>
+  <p style="margin-top:12px;font-size:11px">PID-Definitionen für die MEB-Plattform: <a href="https://github.com/OBDb">OBDb</a> (CC BY-SA 4.0) und <a href="https://github.com/meatpiHQ/wican-fw">WiCAN</a>.</p>
   <h2 style="margin-top:16px">Wichtig zu wissen</h2>
   <ul>
     <li><b>iPhone/Safari</b> kann weder Bluetooth LE noch WLAN-TCP zu einem ELM327 öffnen. Bluetooth-LE funktioniert in Chrome (Android/PC/Mac) oder im iOS-Browser „Bluefy“.</li>
@@ -144,12 +223,55 @@
   </ul>
 </dialog>
 
+<dialog id="cfgDlg">
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v12</small></h2>
+  <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und fließen in Energie, Kosten und Ladelimit-Strich ein.</p>
+  <div class="cols">
+    <div>
+      <label for="cCap">Nutzbare Kapazität (kWh)</label>
+      <input id="cCap" class="n" inputmode="decimal" autocomplete="off">
+      <div class="hint" id="cCapHint"></div>
+    </div>
+    <div>
+      <label for="cLimit">Ladelimit (%)</label>
+      <input id="cLimit" class="n" inputmode="decimal" autocomplete="off">
+      <div class="hint">Strich im Akku-Balken</div>
+    </div>
+    <div>
+      <label for="cPrice">Strompreis zuhause (ct/kWh)</label>
+      <input id="cPrice" class="n" inputmode="decimal" autocomplete="off">
+      <div class="hint" id="cPriceHint"></div>
+    </div>
+    <div>
+      <label for="cLoss">Ladeverluste (%)</label>
+      <input id="cLoss" class="n" inputmode="decimal" autocomplete="off">
+      <div class="hint">wird auf die Kosten aufgeschlagen</div>
+    </div>
+    <div>
+      <label for="cSoh">Batteriegesundheit (%, optional)</label>
+      <input id="cSoh" class="n" inputmode="decimal" autocomplete="off">
+      <div class="hint">nur zur Info</div>
+    </div>
+  </div>
+  <label class="chk" for="cMi"><input type="checkbox" id="cMi"> Reichweite in Meilen (Rohwert vom Auto umrechnen)</label>
+  <div id="lastBox"></div>
+  <p id="cfgMsg" style="color:var(--bad);font-weight:600;margin-top:8px;min-height:18px"></p>
+  <div class="row" style="margin-top:6px">
+    <button id="cSave" class="primary">Speichern</button>
+    <button id="cEnd" class="danger">Fahrt beenden</button>
+    <button id="cClose">Schließen</button>
+  </div>
+</dialog>
+
 <script>
 "use strict";
 /* ============ Zustand ============ */
 const metrics = {            // Rohwerte (null = keine Daten)
-  speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, odo:null
+  speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, odo:null,
+  tMin:null, tMax:null, energy:null, capObd:null
 };
+const mts = {};              // Zeitstempel (ms) der letzten gültigen Messung je Wert – erkennt veraltete Daten (Auto aus)
+const isFresh = (k, ms = 8000) => { const t = mts[k]; return t != null && (demoTimer != null || Date.now() - t <= ms); };
 const shown = { speed:0, soc:0, power:0, batTemp:0 };   // geglättete Anzeige
 const $ = id => document.getElementById(id);
 const logEl = $("log");
@@ -247,36 +369,110 @@ function frame(now){
 }
 requestAnimationFrame(frame);
 
-/* ============ Digitale Ansicht & Fahrtdaten ============ */
-const TILES = [
-  ["cons",  "Verbrauch jetzt", "kWh/100"],
-  ["avg",   "Ø Verbrauch",     "kWh/100"],
-  ["dist",  "Fahrstrecke",     "km"],
-  ["time",  "Fahrzeit",        ""],
-  ["temp",  "Batterie",        "°C"],
-  ["va",    "Spannung / Strom","V · A"],
-  ["odo",   "Kilometerstand",  "km"],
-  ["vmax",  "Höchstgeschw.",   "km/h"]
-];
-$("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="tile"><div class="lbl">${l}</div><div class="val"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
+/* ============ Einstellungen ============ */
+const CFG_DEF = { cap:77, price:35, loss:10, limit:80, ru:"km", theme:"auto", soh:null };
+const CFG_RULES = {            // gültige Bereiche; alles andere → Standardwert
+  cap:[20,150], price:[0,200], loss:[0,30], limit:[50,100], soh:[50,110]
+};
+const parseNum = s => parseFloat(String(s == null ? "" : s).trim().replace(",", "."));
+function cfgValid(k, v){
+  if (k === "ru") return v === "km" || v === "mi";
+  if (k === "theme") return v === "auto" || v === "light" || v === "dark";
+  const r = CFG_RULES[k]; return typeof v === "number" && Number.isFinite(v) && v >= r[0] && v <= r[1];
+}
+function cfgClean(o){
+  const c = { ...CFG_DEF }; o = o || {};
+  for (const k in CFG_DEF){ if (k === "soh" && (o[k] == null || o[k] === "")) continue; if (cfgValid(k, o[k])) c[k] = o[k]; }
+  return c;
+}
+let cfg = { ...CFG_DEF };
+try{ cfg = cfgClean(JSON.parse(localStorage.getItem("id7cfg") || "null")); }catch(e){}
+function saveCfg(){ try{ localStorage.setItem("id7cfg", JSON.stringify(cfg)); }catch(e){} }
+// Eingabe eines Strompreises: Werte bis 5 gelten als €/kWh (0,31 → 31 ct), sonst ct/kWh
+const priceToCt = v => v <= 5 ? Math.round(v * 10000) / 100 : v;
 
-let trip = { dist:0, kwh:0, sec:0, vmax:0 };
-try{ const t = JSON.parse(localStorage.getItem("id7trip") || "null"); if (t && typeof t.dist === "number") trip = t; }catch(e){}
-$("tReset").onclick = () => { trip = { dist:0, kwh:0, sec:0, vmax:0 }; consNow = null; saveTrip(); };
+let statusTimer = null;
+function flashStatus(msg){          // kurze Meldung im Statustext, danach alter Text zurück
+  const st = $("status"), oldT = st.textContent, oldC = $("dot").className;
+  if (statusTimer){ clearTimeout(statusTimer); } else { flashStatus.oldT = oldT; flashStatus.oldC = oldC; }
+  st.textContent = msg;
+  statusTimer = setTimeout(() => { statusTimer = null; if (st.textContent === msg){ st.textContent = flashStatus.oldT; $("dot").className = flashStatus.oldC; } }, 3000);
+}
+
+/* Import per URL-Hash, z. B. #cap=77&price=0.31&limit=80&loss=10&ru=km&theme=dark&soh=96 (auch mit demo kombinierbar) */
+function parseHash(){
+  const res = { demo:false, applied:0, had:false };
+  const raw = (location.hash || "").replace(/^#/, "");
+  if (!raw) return res;
+  raw.split("&").forEach(part => {
+    const i = part.indexOf("="), k = (i < 0 ? part : part.slice(0, i)).trim().toLowerCase();
+    if (!k) return;
+    if (k === "demo"){ res.demo = true; return; }
+    res.had = true;
+    if (!(k in CFG_DEF)) return;
+    let vs = i < 0 ? "" : part.slice(i + 1); try{ vs = decodeURIComponent(vs); }catch(e){}
+    let v = (k === "ru" || k === "theme") ? vs.trim().toLowerCase() : parseNum(vs);
+    if (k === "price" && Number.isFinite(v)) v = priceToCt(v);
+    if (cfgValid(k, v)){ cfg[k] = v; res.applied++; }
+  });
+  if (res.applied){ saveCfg(); }
+  if (res.had){ try{ history.replaceState(null, "", location.pathname + location.search + (res.demo ? "#demo" : "")); }catch(e){} }
+  return res;
+}
+const hashRes = parseHash();
+
+const THEME_NAME = { auto:"Auto", light:"Hell", dark:"Dunkel" };
+function applyTheme(){
+  document.documentElement.dataset.theme = cfg.theme;
+  $("bTheme").title = "Darstellung: " + THEME_NAME[cfg.theme];
+}
+applyTheme();
+$("bTheme").onclick = () => {
+  cfg.theme = cfg.theme === "auto" ? "light" : cfg.theme === "light" ? "dark" : "auto";
+  applyTheme(); saveCfg(); flashStatus("Darstellung: " + THEME_NAME[cfg.theme]);
+};
+
+/* ============ Fahrtdaten ============ */
+const nf = (v, d = 1) => Number.isFinite(v) ? v.toLocaleString("de-DE", { minimumFractionDigits:d, maximumFractionDigits:d }) : "–";
+const newTrip = () => ({ dist:0, kwh:0, sec:0, vmax:0, lastMove:0 });
+const priceEur = () => cfg.price / 100, lossF = () => 1 + cfg.loss / 100;
+const tripCost = t => Math.max(0, t.kwh) * lossF() * priceEur();
+
+let trip = newTrip(), lastTrip = null, consNow = null, lastTick = performance.now(), saveCnt = 0;
+try{ const t = JSON.parse(localStorage.getItem("id7trip") || "null"); if (t && typeof t.dist === "number") trip = { ...newTrip(), ...t }; }catch(e){}
+try{ const t = JSON.parse(localStorage.getItem("id7last") || "null"); if (t && Number.isFinite(t.dist) && Number.isFinite(t.avg)) lastTrip = t; }catch(e){}
 function saveTrip(){ try{ localStorage.setItem("id7trip", JSON.stringify(trip)); }catch(e){} }
-let consNow = null, lastTick = performance.now(), saveCnt = 0;
+function finishTrip(){
+  let saved = false;
+  if (trip.dist >= 0.5){
+    lastTrip = { ts:Date.now(), dist:trip.dist, kwh:trip.kwh, sec:trip.sec, vmax:trip.vmax, avg:trip.kwh/trip.dist*100, cost:tripCost(trip) };
+    try{ localStorage.setItem("id7last", JSON.stringify(lastTrip)); }catch(e){}
+    saved = true;
+  }
+  trip = newTrip(); consNow = null; saveTrip();
+  return saved;
+}
+if (trip.lastMove > 0 && Date.now() - trip.lastMove > 2*3600e3) finishTrip();   // alte Fahrt beim Start abschließen
+
 setInterval(() => {
   const now = performance.now(), dt = Math.min(5, (now - lastTick)/1000); lastTick = now;
-  const v = metrics.speed;
+  const v = isFresh("speed") ? metrics.speed : null;       // Auto aus / keine Daten → nicht weiterzählen
   if (v == null) return;
-  if (v > 0.5){ trip.sec += dt; trip.vmax = Math.max(trip.vmax, v); }
+  const pw = isFresh("power") ? metrics.power : null;
+  if (v > 0.5){
+    const t = Date.now();
+    if (trip.lastMove > 0 && t - trip.lastMove > 2*3600e3) finishTrip();   // neue Fahrt nach > 2 h Pause
+    trip.lastMove = t;
+    trip.sec += dt; trip.vmax = Math.max(trip.vmax, v);
+  }
   trip.dist += v*dt/3600;
-  if (metrics.power != null) trip.kwh += metrics.power*dt/3600;
-  if (v > 15 && metrics.power != null){ const c = metrics.power/v*100; consNow = consNow == null ? c : consNow + (c - consNow)*0.25; }
+  if (pw != null) trip.kwh += pw*dt/3600;
+  if (v > 15 && pw != null){ const c = pw/v*100; consNow = consNow == null ? c : consNow + (c - consNow)*0.25; }
   else if (v <= 15) consNow = null;
   if (++saveCnt % 10 === 0) saveTrip();
 }, 1000);
 
+/* ============ Ansicht ============ */
 let view = "digital";
 try{ view = localStorage.getItem("id7view") || "digital"; }catch(e){}
 function setView(v){
@@ -287,34 +483,191 @@ function setView(v){
 $("bView").onclick = () => setView(view === "digital" ? "tacho" : "digital");
 setView(view);
 
+/* ============ Digitale Ansicht ============ */
+const TILES = [
+  ["cons", "Verbrauch jetzt", "kWh/100"],
+  ["avg",  "Ø Verbrauch",     "kWh/100"],
+  ["dist", "Strecke",         "km"],
+  ["time", "Fahrzeit",        ""],
+  ["cost", "Kosten Fahrt",    "€"],
+  ["c100", "Kosten/100 km",   "€"],
+  ["temp", "Akku",            "°C"],
+  ["odo",  "Kilometerstand",  "km"]
+];
+$("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
+
 const setT = (id, txt) => { const e = $(id); if (e.textContent !== txt) e.textContent = txt; };
+const setS = (e, prop, val) => { if (e.style.getPropertyValue(prop) !== val) e.style.setProperty(prop, val); };
+const setC = (e, cls, on) => { if (e.classList.contains(cls) !== on) e.classList.toggle(cls, on); };
+const $dBatt = {};   // Elemente einmal holen
+for (const id of ["dFill","dLim","dSoc","dRangeW","dFoot","dPow","dPowBar","heroDot","tile_temp","tile_odo","dSocW"]) $dBatt[id] = document.getElementById(id);
+
+/* Plausibilitätsfilter für die Anzeige */
+const tempOk = v => v != null && v >= -40 && v <= 80;
+function rangeKm(){
+  if (metrics.range == null) return null;
+  const km = metrics.range * (cfg.ru === "mi" ? 1.609 : 1);
+  return km >= 0 && km <= 1000 ? Math.round(km) : null;
+}
+function tempInfo(){          // {text, min, max} oder null
+  let a = metrics.tMin, b = metrics.tMax;
+  if (tempOk(a) && tempOk(b)){
+    if (a > b) [a, b] = [b, a];
+    const ra = Math.round(a), rb = Math.round(b);
+    return { text: ra === rb ? String(ra) : ra + "–" + rb };
+  }
+  if (tempOk(metrics.batTemp)) return { text: String(Math.round(metrics.batTemp)) };
+  return null;
+}
+function energyInfo(){        // {kwh, approx} oder null
+  const e = metrics.energy;
+  if (e != null && e > 0 && e <= cfg.cap * 1.1) return { kwh:e, approx:false };
+  if (metrics.soc == null) return null;
+  return { kwh: metrics.soc / 100 * cfg.cap, approx:true };
+}
+const tierOf = (soc, rng) => Math.max(soc == null ? 0 : soc >= 40 ? 0 : soc >= 20 ? 1 : 2, rng == null ? 0 : rng >= 150 ? 0 : rng >= 80 ? 1 : 2);
+let rangeHintDone = false;
+function rangeHint(){         // einmaliger Hinweis im Protokoll, wenn die Reichweite nach Meilen aussieht
+  if (rangeHintDone || cfg.ru !== "km" || metrics.soc == null || metrics.range == null) return;
+  const soc = metrics.soc, r = metrics.range;
+  if (soc > 20 && r / soc < 2.6 && r * 1.609 / soc >= 3 && r * 1.609 / soc <= 7.5){
+    rangeHintDone = true; log("Reichweite wirkt wie Meilen – Einstellung „Reichweite in Meilen“ prüfen");
+  }
+}
+
+/* Hero-Satz: type = Priorität (1 = wichtigste). Typ 1–3 sofort, alle anderen erst nach 1,5 s Stabilität. */
+function heroText(ctx){
+  const { sp, pw, soc, rng, tier, connected } = ctx, p0 = pw == null ? 0 : Math.round(pw);
+  if (!connected) return { type:1, text:"Nicht verbunden – oben auf Verbinden tippen", tone:"dim" };
+  if (sp == null) return { type:2, text:"Keine Daten – Zündung an / Ready?", tone:"mid" };
+  if (soc != null && soc < 10) return { type:3, text:"Akku kritisch – bald laden", tone:"bad" };
+  const rs = rng == null ? "" : " · " + rng + " km";
+  if (soc != null && tier === 2) return { type:4, text:"Akku niedrig" + rs, tone:"bad" };
+  if (soc != null && tier === 1 && soc < 25) return { type:4.5, text:"Akku wird knapp" + rs, tone:"mid" };
+  if (pw != null && pw <= -5) return { type:5, text:"Rekuperiert " + Math.abs(p0) + " kW", tone:"acc" };
+  if (pw != null && pw >= 100) return { type:6, text:"Volle Leistung " + p0 + " kW", tone:"mid" };
+  if (sp > 3 && trip.dist >= 1){
+    const avg = trip.kwh / trip.dist * 100;
+    return { type:7, text:nf(avg, 1) + " kWh/100 km im Schnitt · " + nf(tripCost(trip), 2) + " €", tone:"ok" };
+  }
+  if (sp <= 3 && lastTrip) return { type:8, text:"Letzte Fahrt " + nf(lastTrip.avg, 1) + " kWh/100 km · " + nf(lastTrip.dist, 1) + " km · " + nf(lastTrip.cost, 2) + " €", tone:"dim" };
+  return { type:9, text:"Bereit" + (soc == null ? "" : " · " + Math.round(soc) + " %") + rs, tone:"ok" };
+}
+let hero = { type:0, text:"", tone:"dim" }, heroCand = { type:-1, since:0 };
+function updateHero(ctx){
+  const h = heroText(ctx), t = performance.now();
+  if (h.type === hero.type || hero.type === 0 || h.type <= 3){ hero = h; heroCand.type = -1; }
+  else if (heroCand.type !== h.type) heroCand = { type:h.type, since:t };
+  else if (t - heroCand.since >= 1500){ hero = h; heroCand.type = -1; }
+  setT("heroTxt", hero.text);
+  setS($dBatt.heroDot, "background-color", hero.tone === "ok" ? "var(--ok)" : hero.tone === "mid" ? "var(--mid)" : hero.tone === "bad" ? "var(--bad)" : hero.tone === "acc" ? "var(--acc)" : "var(--dim)");
+}
+
+const TIER_COL = ["var(--ok)", "var(--mid)", "var(--bad)"];
 function renderDigital(){
-  const sp = metrics.speed, pw = metrics.power, soc = metrics.soc;
+  const spOk = isFresh("speed"), pwOk = spOk && isFresh("power");
+  const sp = spOk ? metrics.speed : null, pw = pwOk ? metrics.power : null, soc = metrics.soc;
+  const rng = rangeKm(), tier = tierOf(soc, rng);
+  rangeHint();
+  const connected = demoTimer != null || (transport != null && polling);
+  updateHero({ sp, pw, soc, rng, tier, connected });
+
   setT("dSpeed", sp == null ? "–" : String(Math.round(shown.speed)));
-  setT("dPow", pw == null ? "–" : String(Math.round(shown.power)));
+  const p = pw == null ? null : Math.round(shown.power);
+  setT("dPow", p == null ? "–" : p < 0 ? "−" + Math.abs(p) : String(p));
   setT("dPowState", pw == null ? "–" : pw < -1 ? "Rekuperation" : pw > 1 ? "Antrieb" : "Leerlauf");
-  const bar = $("dPowBar"), min = -80, max = 220, z = (0 - min)/(max - min)*100;
+  const bar = $dBatt.dPowBar, min = -80, max = 220, z = (0 - min)/(max - min)*100;
   if (pw != null){
     const pct = Math.max(min, Math.min(max, shown.power))/(max - min)*100;
-    if (shown.power >= 0){ bar.style.left = z + "%"; bar.style.width = pct + "%"; bar.style.background = shown.power > 150 ? "#ffb020" : "#35c6ff"; }
-    else { bar.style.left = (z + pct) + "%"; bar.style.width = (-pct) + "%"; bar.style.background = "#38e08a"; }
-  } else bar.style.width = "0";
-  $("dPow").style.color = pw != null && pw < -1 ? "#38e08a" : "";
-  setT("dSoc", soc == null ? "–" : shown.soc.toFixed(0));
-  const sb = $("dSocBar"); sb.style.width = (soc == null ? 0 : Math.max(0, Math.min(100, shown.soc))) + "%";
-  sb.style.background = soc == null ? "" : shown.soc < 15 ? "#ff5468" : shown.soc < 30 ? "#ffb020" : "#38e08a";
-  setT("dRange", "Reichweite " + (metrics.range == null ? "–" : Math.round(metrics.range)) + " km");
-  const avg = trip.dist > 0.3 ? trip.kwh/trip.dist*100 : null;
-  setT("t_cons", consNow == null ? "–" : consNow.toFixed(1));
-  setT("t_avg", avg == null ? "–" : avg.toFixed(1));
-  setT("t_dist", trip.dist.toFixed(1));
+    if (shown.power >= 0){ setS(bar, "left", z.toFixed(2) + "%"); setS(bar, "width", pct.toFixed(2) + "%"); setS(bar, "background-color", shown.power > 150 ? "var(--mid)" : "var(--ink)"); }
+    else { setS(bar, "left", (z + pct).toFixed(2) + "%"); setS(bar, "width", (-pct).toFixed(2) + "%"); setS(bar, "background-color", "var(--acc)"); }
+  } else setS(bar, "width", "0%");
+  setS($dBatt.dPow, "color", pw != null && pw < -1 ? "var(--accTxt)" : "");
+
+  const socShown = soc == null ? null : Math.max(0, Math.min(100, shown.soc));
+  setT("dSoc", socShown == null ? "–" : String(Math.round(socShown)));
+  setS($dBatt.dSoc, "color", soc == null ? "" : tier === 2 ? "var(--bad)" : tier === 1 ? "var(--midTxt)" : "");
+  setT("dRange", rng == null ? "–" : String(rng));
+  setS($dBatt.dFill, "--s", socShown == null ? "0" : socShown.toFixed(2));
+  setS($dBatt.dFill, "background-color", TIER_COL[tier]);
+  setS($dBatt.dLim, "--l", String(cfg.limit));
+  if ($dBatt.dLim.dataset.l !== String(cfg.limit)) $dBatt.dLim.dataset.l = String(cfg.limit);
+  const noLim = cfg.limit >= 100; if ($dBatt.dLim.hidden !== noLim) $dBatt.dLim.hidden = noLim;
+  const en = energyInfo(), ti = tempInfo(), parts = [];
+  if (en) parts.push((en.approx ? "≈ " : "") + nf(en.kwh, 1) + " kWh im Akku");
+  if (ti) parts.push(ti.text + " °C");
+  setT("dFoot", parts.length ? parts.join(" · ") : "–");
+  // langsame Werte nur abdunkeln, wenn sie deutlich länger nicht aktualisiert wurden
+  const oldSoc = soc != null && !isFresh("soc", 120000), oldRange = metrics.range != null && !isFresh("range", 600000);
+  setC($dBatt.dSocW, "old", oldSoc); setC($dBatt.dRangeW, "old", oldRange);
+  setC($dBatt.dFoot, "old", (metrics.energy != null ? !isFresh("energy", 600000) : oldSoc));
+
+  const avg = trip.dist >= 0.3 ? trip.kwh/trip.dist*100 : null;
+  setT("t_cons", consNow == null || !spOk ? "–" : nf(consNow, 1));
+  setT("t_avg", avg == null ? "–" : nf(avg, 1));
+  setT("t_dist", nf(trip.dist, 1));
   const m = Math.floor(trip.sec/60);
   setT("t_time", Math.floor(m/60) + ":" + String(m % 60).padStart(2,"0"));
-  setT("t_temp", metrics.batTemp == null ? "–" : metrics.batTemp.toFixed(0));
-  setT("t_va", metrics.voltage == null ? "–" : Math.round(metrics.voltage) + " · " + (metrics.current == null ? "–" : Math.round(metrics.current)));
+  setT("t_cost", nf(tripCost(trip), 2));
+  setT("t_c100", trip.dist >= 1 && avg != null && avg > 0 ? nf(avg * lossF() * priceEur(), 2) : "–");
+  setT("t_temp", ti ? ti.text : "–");
   setT("t_odo", metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE"));
-  setT("t_vmax", trip.vmax > 0 ? String(Math.round(trip.vmax)) : "–");
+  setC($dBatt.tile_temp, "old", ti != null && !isFresh(metrics.tMin != null ? "tMin" : "batTemp", 120000));
+  setC($dBatt.tile_odo, "old", metrics.odo != null && !isFresh("odo", 1800000));
 }
+
+/* ============ Einstellungsdialog ============ */
+function priceHint(){
+  const v = parseNum($("cPrice").value), h = $("cPriceHint");
+  if (!Number.isFinite(v)){ h.textContent = ""; return; }
+  const ct = priceToCt(v), t = ct < 35 ? ["günstig","var(--ok)"] : ct <= 42 ? ["normal","var(--mid)"] : ["teuer","var(--bad)"];
+  h.innerHTML = `<i style="background:${t[1]}"></i>${t[0]} (${nf(ct, 1)} ct/kWh; Eingabe bis 5 = €/kWh)`;
+}
+function capHint(){
+  const h = $("cCapHint"), c = metrics.capObd;
+  h.textContent = "";
+  if (c != null && c >= 20 && c <= 150){
+    h.append("Auto meldet: " + nf(c, 1) + " kWh ");
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "übernehmen";
+    b.onclick = () => { $("cCap").value = nf(c, 1); };
+    h.append(b);
+  }
+}
+function lastBox(){
+  const b = $("lastBox");
+  if (!lastTrip){ b.innerHTML = "<b>Letzte Fahrt</b>Noch keine gespeichert."; return; }
+  const d = new Date(lastTrip.ts);
+  b.innerHTML = "<b>Letzte Fahrt</b>" + d.toLocaleDateString("de-DE") + " · " + nf(lastTrip.dist, 1) + " km · " + nf(lastTrip.avg, 1) + " kWh/100 km · " + nf(lastTrip.cost, 2) + " € · Vmax " + Math.round(lastTrip.vmax) + " km/h";
+}
+const fld = (v) => v == null ? "" : String(v).replace(".", ",");
+function openCfg(){
+  $("cCap").value = fld(cfg.cap); $("cLimit").value = fld(cfg.limit); $("cPrice").value = fld(cfg.price);
+  $("cLoss").value = fld(cfg.loss); $("cSoh").value = fld(cfg.soh); $("cMi").checked = cfg.ru === "mi";
+  $("cfgMsg").textContent = ""; priceHint(); capHint(); lastBox();
+  $("cfgDlg").showModal();
+}
+$("bCfg").onclick = openCfg;
+$("cPrice").addEventListener("input", priceHint);
+$("cClose").onclick = () => $("cfgDlg").close();
+$("cSave").onclick = () => {
+  const bad = [], next = { ...cfg };
+  const take = (k, id, label, conv) => {
+    const raw = $(id).value.trim();
+    if (k === "soh" && raw === ""){ next.soh = null; return; }
+    let v = parseNum(raw); if (conv && Number.isFinite(v)) v = conv(v);
+    if (cfgValid(k, v)) next[k] = v; else bad.push(label + " " + CFG_RULES[k][0] + "–" + CFG_RULES[k][1]);
+  };
+  take("cap", "cCap", "Kapazität"); take("limit", "cLimit", "Ladelimit"); take("price", "cPrice", "Strompreis", priceToCt);
+  take("loss", "cLoss", "Ladeverluste"); take("soh", "cSoh", "Batteriegesundheit");
+  next.ru = $("cMi").checked ? "mi" : "km";
+  if (bad.length){ $("cfgMsg").textContent = "Ungültig (bitte prüfen): " + bad.join(", "); return; }
+  cfg = next; saveCfg(); rangeHintDone = false;
+  $("cfgDlg").close(); flashStatus("Einstellungen gespeichert");
+};
+$("cEnd").onclick = () => {
+  const saved = finishTrip(); lastBox();
+  $("cfgDlg").close(); flashStatus(saved ? "Fahrt gespeichert, Zähler zurückgesetzt" : "Fahrtdaten zurückgesetzt");
+};
 
 /* ============ Demo ============ */
 let demoTimer = null;
@@ -332,6 +685,8 @@ function startDemo(){
     metrics.speed = Math.max(0, v); metrics.power = power; metrics.soc = soc;
     metrics.batTemp = 24 + t*0.02; metrics.voltage = 380 + 15*Math.sin(t/20) - power*0.04;
     metrics.current = power*1000/metrics.voltage; metrics.range = soc*4.7; metrics.odo = 12345 + t/360;
+    metrics.tMin = metrics.batTemp - 1.5; metrics.tMax = metrics.batTemp + 1.5; metrics.energy = soc/100*cfg.cap; metrics.capObd = 77;
+    const ts = Date.now(); for (const k in metrics) mts[k] = ts;
   }, 100);
 }
 
@@ -342,6 +697,7 @@ function stopAll(){
   polling = false;
   if (transport){ try{ transport.close(); }catch(e){} transport = null; }
   for (const k in metrics) metrics[k] = null;
+  for (const k in mts) delete mts[k];
 }
 
 const U = n => "0000" + n.toString(16).padStart(4,"0") + "-0000-1000-8000-00805f9b34fb";
@@ -438,8 +794,14 @@ const STD_PIDS = [
   {key:"voltage", header:null, cmd:"221E3B", formula:"(A*256+B)/4",                           every:2},
   {key:"soc",     header:null, cmd:"22028C", formula:"Math.max(0,Math.min(100,A*20.4/46-6.4))", every:8},
   {key:"batTemp", header:null, cmd:"222A0B", formula:"A/2-40",                                every:8},
+  // Min/Max-Zelltemperatur (BMS, OBDb ID4_HVBAT_T_MAX/T_MIN): 16 Bit mit Vorzeichen, /64 °C
+  {key:"tMax",    header:null, cmd:"221E0E", formula:"((A*256+B)<<16>>16)/64",                every:8},
+  {key:"tMin",    header:null, cmd:"221E0F", formula:"((A*256+B)<<16>>16)/64",                every:8},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
   {key:"range",   group:"e710",  cmd:"222AB6", formula:"N>=3 ? B*256+C : A*256+B",              every:60},
+  // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
+  {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60},
+  {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300},
   // Kilometerstand (Kombiinstrument 0x17FC0076), 24 Bit
   {key:"odo",     group:"kombi", cmd:"22295A", formula:"A*65536+B*256+C",                       every:300}
 ];
@@ -490,7 +852,7 @@ async function initAndPoll(){
         p.fails = 0; got++;
         let fn = fns.get(p); if (!fn){ fn = new Function("A","B","C","D","E","F","N", "return (" + p.formula + ");"); fns.set(p, fn); }
         const v = fn(b[0],b[1],b[2],b[3],b[4],b[5],b.length);
-        if (Number.isFinite(v)){ metrics[p.key] = v; derive(); }
+        if (Number.isFinite(v)){ metrics[p.key] = v; mts[p.key] = Date.now(); derive(); }
       }catch(e){ log("Fehler: " + e.message); if (!transport) return; p.fails++; }
     }
     if (got) setStatus("Verbunden: " + transport.name + " ✓", "on");
@@ -498,7 +860,7 @@ async function initAndPoll(){
   }
 }
 function derive(){
-  if (metrics.voltage != null && metrics.current != null) metrics.power = metrics.voltage * metrics.current / 1000;
+  if (metrics.voltage != null && metrics.current != null){ metrics.power = metrics.voltage * metrics.current / 1000; mts.power = Date.now(); }
 }
 
 async function connect(kind){
@@ -510,7 +872,7 @@ async function connect(kind){
     $("dlg").close(); log("Starte Initialisierung");
     await initAndPoll();
   }catch(e){
-    const m = (e && e.message) || "unbekannter Fehler"; log("✗ " + ((e && e.name) || "") + ": " + m); setStatus(m, ""); $("err").style.color = "#ff8a98"; $("err").textContent = "Fehler: " + m; if (!$("dlg").open) $("dlg").showModal();
+    const m = (e && e.message) || "unbekannter Fehler"; log("✗ " + ((e && e.name) || "") + ": " + m); setStatus(m, ""); $("err").style.color = "var(--bad)"; $("err").textContent = "Fehler: " + m; if (!$("dlg").open) $("dlg").showModal();
   }
 }
 
@@ -518,15 +880,17 @@ async function connect(kind){
 $("bConnect").onclick = () => $("dlg").showModal();
 $("bClose").onclick = () => $("dlg").close();
 $("bDemo").onclick = () => { $("dlg").close(); startDemo(); keepAwake(); };
-$("bBle").onclick = () => { $("err").style.color = "#35c6ff"; $("err").textContent = "Klick erkannt – suche Bluetooth-Geräte …"; log("Klick: Bluetooth"); connect("ble"); keepAwake(); };
+$("bBle").onclick = () => { $("err").style.color = "var(--accTxt)"; $("err").textContent = "Klick erkannt – suche Bluetooth-Geräte …"; log("Klick: Bluetooth"); connect("ble"); keepAwake(); };
 function btCheck(){ $("btInfo").textContent = navigator.bluetooth ? "✓ Web Bluetooth ist in diesem Browser verfügbar." : "✗ Web Bluetooth fehlt in diesem Browser. Öffne die Seite in Bluefy (nicht Safari/Chrome auf iOS)."; }
 btCheck(); setTimeout(btCheck, 1500);
-window.addEventListener("error", e => { $("err").style.color = "#ff8a98"; $("err").textContent = "Skriptfehler: " + e.message; });
-window.addEventListener("unhandledrejection", e => { const m = e.reason && (e.reason.message || String(e.reason)); log("unhandled: " + (m || "(ohne Grund)")); if (m){ $("err").style.color = "#ff8a98"; $("err").textContent = "Fehler: " + m; } e.preventDefault(); });
+window.addEventListener("error", e => { $("err").style.color = "var(--bad)"; $("err").textContent = "Skriptfehler: " + e.message; });
+window.addEventListener("unhandledrejection", e => { const m = e.reason && (e.reason.message || String(e.reason)); log("unhandled: " + (m || "(ohne Grund)")); if (m){ $("err").style.color = "var(--bad)"; $("err").textContent = "Fehler: " + m; } e.preventDefault(); });
 $("bWs").onclick = () => { connect("ws"); keepAwake(); };
+if (!document.documentElement.requestFullscreen) $("bFull").hidden = true;
 $("bFull").onclick = () => { try{ (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(()=>{}); }catch(e){} };
 async function keepAwake(){ try{ await navigator.wakeLock?.request("screen"); }catch(e){} }
-if (location.hash === "#demo") startDemo();
+if (hashRes.demo) startDemo();
+if (hashRes.applied) flashStatus("Einstellungen übernommen");
 </script>
 </body>
 </html>
