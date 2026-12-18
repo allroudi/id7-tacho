@@ -97,12 +97,16 @@
     #hero{font-size:15px;min-height:24px}
     #dSpeedC{padding:8px 16px 6px}
     #dSpeedC .big{font-size:clamp(110px,34vw,200px);padding:0}
-    #dMid{gap:10px}
-    #dPowC{flex:none;gap:6px}
-    #dAkkuC{flex:none;gap:2px}
-    #dPowW,#dSocW{font-size:clamp(48px,15vw,68px)}
+    #dMid{gap:10px;flex-direction:row}
+    #dPowC,#dAkkuC{flex:1 1 0;gap:6px;padding:10px 12px}
+    #dPowW,#dSocW{font-size:clamp(40px,12.5vw,58px)}
     #dRangeW{font-size:clamp(24px,7.5vw,34px)}
-    .batt{height:36px}
+    .akhead{flex-direction:column;align-items:flex-start;gap:6px}
+    .akhead>div:last-child{text-align:left}
+    .akhead>div:last-child .lb{text-align:left!important}
+    #dRangeW{text-align:left}
+    #dFoot{display:none}
+    .batt{height:30px;margin-top:10px}
     #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(54px,1fr));gap:8px}
     .st .num{font-size:clamp(26px,8vw,36px)}
   }
@@ -213,7 +217,7 @@
     <section class="sc" id="dAkkuC">
       <div class="akhead">
         <div><div class="lb">Akku</div><div class="num" id="dSocW"><span id="dSoc">–</span><span class="unit">%</span></div></div>
-        <div hidden><div class="lb" style="text-align:right">Reichweite</div><div class="num" id="dRangeW"><span id="dRange">–</span><span class="unit">km</span></div></div>
+        <div><div class="lb" style="text-align:right">Reichweite</div><div class="num" id="dRangeW"><span id="dRange">–</span><span class="unit">km</span></div></div>
       </div>
       <div class="batt" id="dBatt"><i class="fill" id="dFill"></i><b class="lim" id="dLim" data-l="80" hidden></b></div>
       <div id="dFoot">–</div>
@@ -225,7 +229,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v24</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v25</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -254,7 +258,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v24</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v25</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -479,7 +483,7 @@ for (const id of ["dFill","dLim","dSoc","dRangeW","dFoot","dPow","dPowBar","hero
 /* Plausibilitätsfilter für die Anzeige */
 const tempOk = v => v != null && v >= -40 && v <= 80;
 function rangeKm(){
-  return null;   // Reichweite kommt vom ID.7 nicht per OBD – nicht anzeigen
+  if (metrics.range == null) return null;
   const km = metrics.range * (cfg.ru === "mi" ? 1.609 : 1);
   return km >= 0 && km <= 1000 ? Math.round(km) : null;
 }
@@ -777,6 +781,7 @@ const STD_PIDS = [
   // Max. Ladestrom laut Batteriemanagement (OBDb ID4_HVBAT_I_LIM_CHG, ÷5 A) → mögliche Ladeleistung = Spannung × Strom
   {key:"chgI",    header:null, cmd:"221E1B", formula:"(A*256+B)/5",                           every:8, opt:true},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
+  {key:"range",   group:"e710",  cmd:"222AB6", formula:"N>=3 ? B*256+C : A*256+B",              every:60, opt:true},
   // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
   {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
   {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300, opt:true},
