@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ID.7 Live-Tacho (OBD2)</title>
+<meta name="claude:search" content="Live-Tacho-Dashboard für Elektroautos mit OBD2-ELM327-Adapter. Zeigt Geschwindigkeit als großen Tacho, dazu Leistung, Ladestand und Batterietemperatur als Rundinstrumente. Enthält Demo-Modus, Bluetooth-LE- und WebSocket-Anbindung sowie eine editierbare PID-Tabelle. Dunkles Cockpit-Design.">
+<style>
+  :root{
+    --bg:#06080c; --panel:#0e131b; --line:#1d2633; --txt:#e8eef7; --dim:#6b7a90;
+    --accent:#35c6ff; --regen:#38e08a; --warn:#ffb020; --bad:#ff5468;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+  body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--bad);box-shadow:0 0 8px currentColor;color:var(--bad);flex:0 0 auto}
+  .dot.on{background:var(--regen);color:var(--regen)}
+  .dot.demo{background:var(--warn);color:var(--warn)}
+  #status{font-size:13px;color:var(--dim);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  button{font:inherit;font-size:13px;font-weight:600;color:var(--txt);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer}
+  button:active{transform:scale(.97)}
+  button.primary{background:var(--accent);color:#04121a;border-color:var(--accent)}
+  main{flex:1;min-height:0;display:grid;gap:10px;padding:10px;grid-template-columns:1fr 1.5fr 1fr;grid-template-areas:"pow speed soc"}
+  .card{background:radial-gradient(120% 120% at 50% 0%,#121a26 0%,var(--panel) 60%);border:1px solid var(--line);border-radius:20px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:0;min-width:0;padding:8px;position:relative}
+  #cPow{grid-area:pow} #cSpeed{grid-area:speed} #cSoc{grid-area:soc}
+  .card svg{width:100%;height:100%;min-height:0;display:block}
+  .side{display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0}
+  .mini{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;width:100%;padding:0 6px 4px}
+  .mini div{text-align:center}
+  .mini b{display:block;font-size:clamp(14px,2.4vw,22px);font-variant-numeric:tabular-nums}
+  .mini span{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
+  @media (max-aspect-ratio:1/1){
+    main{grid-template-columns:1fr 1fr;grid-template-rows:1.6fr 1fr;grid-template-areas:"speed speed" "pow soc"}
+  }
+  dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:18px;padding:18px;width:min(560px,94vw);max-height:90vh;overflow:auto;margin:auto}
+  dialog::backdrop{background:rgba(0,0,0,.7)}
+  dialog h2{font-size:17px;margin-bottom:8px}
+  dialog p,dialog li{font-size:13px;line-height:1.5;color:#b9c5d6}
+  dialog ul{margin:6px 0 10px 18px}
+  label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
+  input,textarea{width:100%;background:#080b10;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px;font:13px ui-monospace,Menlo,monospace;-webkit-user-select:text;user-select:text}
+  textarea{min-height:150px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  code{background:#080b10;padding:1px 5px;border-radius:5px;font-size:12px}
+  #log{font:11px ui-monospace,Menlo,monospace;color:#7d8da3;max-height:120px;overflow:auto;white-space:pre-wrap;margin-top:8px;-webkit-user-select:text;user-select:text}
+</style>
+</head>
+<body>
+<header>
+  <div class="dot" id="dot"></div>
+  <div id="status">Nicht verbunden</div>
+  <button id="bConnect" class="primary">Verbinden</button>
+  <button id="bFull" title="Vollbild">⛶</button>
+</header>
+
+<main>
+  <section class="card" id="cPow"><svg id="gPow" viewBox="0 0 300 300"></svg></section>
+  <section class="card" id="cSpeed"><svg id="gSpeed" viewBox="0 0 400 400"></svg></section>
+  <section class="side" id="cSoc" style="grid-area:soc">
+    <div class="card" style="flex:1.5"><svg id="gSoc" viewBox="0 0 300 300"></svg></div>
+    <div class="card" style="flex:1"><div class="mini" id="mini"></div></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h2>Verbindung</h2>
+  <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
+  <div class="row">
+    <button id="bDemo" class="primary">▶ Demo starten</button>
+    <button id="bBle">Bluetooth-LE-Adapter</button>
+    <button id="bWs">WebSocket-Bridge</button>
+  </div>
+  <label for="wsUrl">WebSocket-URL (für WLAN-Adapter über Bridge)</label>
+  <input id="wsUrl" value="ws://192.168.0.10:8765" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <label for="pidCfg">Zusätzliche PIDs (JSON) – eigene Abfragen für fahrzeugspezifische Werte</label>
+  <textarea id="pidCfg" spellcheck="false"></textarea>
+  <p style="margin-top:6px">Felder: <code>key</code> (speed, soc, power, batTemp, voltage, current, range), <code>header</code> (z. B. 7E5), <code>cmd</code> (z. B. 22028C), <code>formula</code> (JS mit A, B, C, D = Antwortbytes).</p>
+  <div class="row">
+    <button id="bSavePid">PIDs speichern</button>
+    <button id="bClose">Schließen</button>
+  </div>
+  <div id="log"></div>
+  <h2 style="margin-top:16px">Wichtig zu wissen</h2>
+  <ul>
+    <li><b>iPhone/Safari</b> kann weder Bluetooth LE noch WLAN-TCP zu einem ELM327 öffnen. Bluetooth-LE funktioniert in Chrome (Android/PC/Mac) oder im iOS-Browser „Bluefy“.</li>
+    <li><b>WLAN-Adapter</b> sprechen rohes TCP (meist <code>192.168.0.10:35000</code>). Ein Browser braucht dafür eine Bridge, z. B. <code>websockify 8765 192.168.0.10:35000</code>.</li>
+    <li>Der ID.7 liefert über Standard-OBD2 nur wenig. Die Standard-PIDs Geschwindigkeit (010D) und Hybridbatterie (015B) werden automatisch versucht. Leistung, Spannung, Strom und Temperatur brauchen VW-spezifische PIDs, die du oben ergänzt.</li>
+  </ul>
+</dialog>
+
+<script>
+"use strict";
+/* ============ Zustand ============ */
+const metrics = {            // Rohwerte (null = keine Daten)
+  speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null
+};
+const shown = { speed:0, soc:0, power:0, batTemp:0 };   // geglättete Anzeige
+const $ = id => document.getElementById(id);
+const logEl = $("log");
+function log(s){ logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
+function setStatus(t, mode){ $("status").textContent = t; $("dot").className = "dot " + (mode||""); }
+
+/* ============ Gauge-Bau (SVG) ============ */
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent){ const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function pt(cx, cy, r, deg){ const a = deg*Math.PI/180; return [cx + r*Math.cos(a), cy + r*Math.sin(a)]; }
+function arcPath(cx, cy, r, a0, a1){
+  const [x0,y0] = pt(cx,cy,r,a0), [x1,y1] = pt(cx,cy,r,a1);
+  const large = Math.abs(a1-a0) > 180 ? 1 : 0, sweep = a1 >= a0 ? 1 : 0;
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${large} ${sweep} ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+function makeGauge(svg, o){
+  // o: min,max,major,minor,unit,label,size,start,sweep,zero,colorFn,decimals,needle
+  const S = o.size, cx = S/2, cy = S/2, R = S*0.42;
+  const start = o.start ?? 135, sweep = o.sweep ?? 270, end = start + sweep;
+  const ang = v => start + (Math.min(o.max, Math.max(o.min, v)) - o.min) / (o.max - o.min) * sweep;
+  svg.innerHTML = "";
+  const defs = el("defs", {}, svg);
+  const glow = el("filter", {id:"glow"+S+o.label, x:"-30%", y:"-30%", width:"160%", height:"160%"}, defs);
+  el("feGaussianBlur", {stdDeviation: S*0.008}, glow);
+  // Hintergrundbogen
+  el("path", {d:arcPath(cx,cy,R,start,end), fill:"none", stroke:"#1a2230", "stroke-width":S*0.045, "stroke-linecap":"round"}, svg);
+  // Ticks
+  const g = el("g", {}, svg);
+  for (let v = o.min; v <= o.max + 1e-6; v += o.minor){
+    const a = ang(v), major = Math.abs((v - o.min) % o.major) < 1e-6 || Math.abs(((v - o.min) % o.major) - o.major) < 1e-6;
+    const [x0,y0] = pt(cx,cy,R - S*0.045, a), [x1,y1] = pt(cx,cy,R - S*(major?0.09:0.065), a);
+    el("line", {x1:x0,y1:y0,x2:x1,y2:y1, stroke: major ? "#9fb0c6" : "#3a4658", "stroke-width": major ? S*0.007 : S*0.004}, g);
+    if (major){
+      const [tx,ty] = pt(cx,cy,R - S*0.135, a);
+      const t = el("text", {x:tx,y:ty, fill:"#8fa0b6", "font-size":S*0.04, "text-anchor":"middle", "dominant-baseline":"central", "font-weight":600}, g);
+      t.textContent = Math.round(v);
+    }
+  }
+  const val = el("path", {d:"", fill:"none", "stroke-width":S*0.045, "stroke-linecap":"round", filter:`url(#glow${S}${o.label})`}, svg);
+  const val2 = el("path", {d:"", fill:"none", "stroke-width":S*0.045, "stroke-linecap":"round"}, svg);
+  let needle = null, hub = null;
+  if (o.needle){
+    needle = el("line", {stroke:"#ff4d5e", "stroke-width":S*0.012, "stroke-linecap":"round"}, svg);
+    hub = el("circle", {cx, cy, r:S*0.03, fill:"#0e131b", stroke:"#ff4d5e", "stroke-width":S*0.008}, svg);
+  }
+  const num = el("text", {x:cx, y:cy + (o.needle ? S*0.2 : S*0.04), fill:"#e8eef7", "font-size":S*(o.needle?0.17:0.13), "text-anchor":"middle", "font-weight":700, "font-variant-numeric":"tabular-nums"}, svg);
+  const unit = el("text", {x:cx, y:cy + (o.needle ? S*0.27 : S*0.11), fill:"#6b7a90", "font-size":S*0.045, "text-anchor":"middle", "letter-spacing":S*0.004}, svg);
+  unit.textContent = o.unit;
+  const lab = el("text", {x:cx, y:cy + (o.needle ? S*0.33 : S*0.18), fill:"#8fa0b6", "font-size":S*0.04, "text-anchor":"middle", "font-weight":600}, svg);
+  lab.textContent = o.label.toUpperCase();
+
+  return function update(v, has){
+    const a0 = ang(o.zero ?? o.min), a1 = ang(has ? v : (o.zero ?? o.min));
+    const col = o.colorFn ? o.colorFn(v) : "#35c6ff";
+    val.setAttribute("d", has && Math.abs(a1-a0) > 0.1 ? arcPath(cx,cy,R,a0,a1) : "");
+    val.setAttribute("stroke", col); val.setAttribute("opacity", ".55");
+    val2.setAttribute("d", has && Math.abs(a1-a0) > 0.1 ? arcPath(cx,cy,R,a0,a1) : "");
+    val2.setAttribute("stroke", col);
+    if (needle){
+      const [x,y] = pt(cx,cy,R - S*0.05, a1), [bx,by] = pt(cx,cy,-S*0.05, a1);
+      needle.setAttribute("x1",bx); needle.setAttribute("y1",by); needle.setAttribute("x2",x); needle.setAttribute("y2",y);
+    }
+    num.textContent = has ? v.toFixed(o.decimals ?? 0) : "–";
+  };
+}
+
+const updSpeed = makeGauge($("gSpeed"), {size:400, min:0, max:200, major:20, minor:10, unit:"KM/H", label:"Geschwindigkeit", needle:true,
+  colorFn: v => v > 130 ? "#ff5468" : v > 100 ? "#ffb020" : "#35c6ff"});
+const updPow = makeGauge($("gPow"), {size:300, min:-80, max:220, major:40, minor:20, zero:0, unit:"KW", label:"Leistung",
+  colorFn: v => v < 0 ? "#38e08a" : v > 150 ? "#ffb020" : "#35c6ff"});
+const updSoc = makeGauge($("gSoc"), {size:300, min:0, max:100, major:20, minor:10, unit:"% LADESTAND", label:"Batterie",
+  colorFn: v => v < 15 ? "#ff5468" : v < 30 ? "#ffb020" : "#38e08a"});
+
+/* Mini-Anzeigen */
+$("mini").innerHTML = ["Temp °C|miT","Volt|miV","Ampere|miA"].map(s => { const [l,i] = s.split("|"); return `<div><b id="${i}">–</b><span>${l}</span></div>`; }).join("");
+function fmt(v, d){ return v == null ? "–" : v.toFixed(d); }
+
+/* ============ Render-Schleife mit Glättung ============ */
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.1, (now - last)/1000); last = now;
+  const k = 1 - Math.exp(-dt*8);
+  for (const key of ["speed","soc","power","batTemp"]) if (metrics[key] != null) shown[key] += (metrics[key] - shown[key]) * k;
+  updSpeed(shown.speed, metrics.speed != null);
+  updPow(shown.power, metrics.power != null);
+  updSoc(shown.soc, metrics.soc != null);
+  $("miT").textContent = fmt(metrics.batTemp, 0);
+  $("miV").textContent = fmt(metrics.voltage, 0);
+  $("miA").textContent = fmt(metrics.current, 0);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ============ Demo ============ */
+let demoTimer = null;
+function startDemo(){
+  stopAll();
+  setStatus("Demo-Modus (simulierte Fahrt)", "demo");
+  let t = 0, v = 0, soc = 78;
+  demoTimer = setInterval(() => {
+    t += 0.1;
+    const target = 60 + 45*Math.sin(t/9) + 25*Math.sin(t/3.1);
+    const a = (target - v) * 0.6;               // m/s² grob
+    v = Math.max(0, v + a*0.1*3.6*0.35);
+    const power = Math.max(-70, Math.min(200, v*0.25 + a*14 + 6));
+    soc = Math.max(5, soc - Math.max(0,power)*0.00006 + Math.max(0,-power)*0.00002);
+    metrics.speed = Math.max(0, v); metrics.power = power; metrics.soc = soc;
+    metrics.batTemp = 24 + t*0.02; metrics.voltage = 380 + 15*Math.sin(t/20) - power*0.04;
+    metrics.current = power*1000/metrics.voltage;
+  }, 100);
+}
+
+/* ============ Transporte ============ */
+let transport = null;
+function stopAll(){
+  clearInterval(demoTimer); demoTimer = null;
+  polling = false;
+  if (transport){ try{ transport.close(); }catch(e){} transport = null; }
+  for (const k in metrics) metrics[k] = null;
+}
+
+const BLE_CANDIDATES = [
+  {svc:0xFFF0, rx:0xFFF1, tx:0xFFF2}, {svc:0xFFE0, rx:0xFFE1, tx:0xFFE1},
+  {svc:"e7810a71-73ae-499d-8c15-faa9aef0c3f2", rx:"bef8d6c9-9c21-4c9e-b632-bd58c1009f9f", tx:"bef8d6c9-9c21-4c9e-b632-bd58c1009f9f"},
+  {svc:"000018f0-0000-1000-8000-00805f9b34fb", rx:"00002af0-0000-1000-8000-00805f9b34fb", tx:"00002af1-0000-1000-8000-00805f9b34fb"}
+];
+async function openBle(){
+  if (!navigator.bluetooth) throw new Error("Web Bluetooth fehlt in diesem Browser (Chrome oder Bluefy nutzen).");
+  const dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices: BLE_CANDIDATES.map(c => c.svc)});
+  const srv = await dev.gatt.connect();
+  let rxC = null, txC = null;
+  for (const c of BLE_CANDIDATES){
+    try{ const s = await srv.getPrimaryService(c.svc); rxC = await s.getCharacteristic(c.rx); txC = c.tx === c.rx ? rxC : await s.getCharacteristic(c.tx); break; }catch(e){}
+  }
+  if (!rxC) throw new Error("Kein passender Dienst am Adapter gefunden.");
+  const t = { onData:null, name: dev.name || "BLE-Adapter" };
+  rxC.addEventListener("characteristicvaluechanged", e => t.onData && t.onData(new TextDecoder().decode(e.target.value)));
+  await rxC.startNotifications();
+  t.write = async s => { const b = new TextEncoder().encode(s); for (let i=0;i<b.length;i+=20){ const part = b.slice(i,i+20); txC.writeValueWithoutResponse ? await txC.writeValueWithoutResponse(part) : await txC.writeValue(part); } };
+  t.close = () => dev.gatt.connected && dev.gatt.disconnect();
+  dev.addEventListener("gattserverdisconnected", () => { if (transport === t){ polling = false; setStatus("Adapter getrennt", ""); } });
+  return t;
+}
+function openWs(url){
+  return new Promise((res, rej) => {
+    const ws = new WebSocket(url), t = { onData:null, name:url };
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => res(t);
+    ws.onerror = () => rej(new Error("WebSocket-Verbindung fehlgeschlagen."));
+    ws.onmessage = e => t.onData && t.onData(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data));
+    ws.onclose = () => { if (transport === t){ polling = false; setStatus("Verbindung beendet", ""); } };
+    t.write = async s => ws.send(s);
+    t.close = () => ws.close();
+  });
+}
+
+/* ============ ELM327 ============ */
+let rxBuf = "", waiter = null;
+function attach(t){
+  rxBuf = "";
+  t.onData = s => {
+    rxBuf += s;
+    if (rxBuf.includes(">") && waiter){ const w = waiter; waiter = null; const out = rxBuf; rxBuf = ""; clearTimeout(w.to); w.res(out.replace(">", "")); }
+  };
+}
+function send(cmd, timeout=4000){
+  return new Promise((res, rej) => {
+    if (!transport) return rej(new Error("nicht verbunden"));
+    rxBuf = "";
+    const to = setTimeout(() => { waiter = null; rej(new Error("Timeout bei " + cmd)); }, timeout);
+    waiter = { res, to };
+    transport.write(cmd + "\r").catch(rej);
+  });
+}
+function cleanLines(raw){
+  return raw.split(/[\r\n]+/).map(l => l.trim()).filter(l => l && !/^(SEARCHING|BUS INIT|STOPPED)/i.test(l))
+    .map(l => l.replace(/^[0-9A-F]:/i, "").replace(/\s+/g, ""))
+    .filter(l => !/^[0-9A-F]{3}$/i.test(l) || l.length !== 3 || false);
+}
+function parseResp(raw, prefix){
+  const txt = raw.toUpperCase();
+  if (/NO DATA|UNABLE|ERROR|\?|CAN ERROR|BUFFER FULL/.test(txt)) return null;
+  const joined = cleanLines(raw).join("").toUpperCase();
+  const i = joined.indexOf(prefix.toUpperCase());
+  if (i < 0) return null;
+  const hex = joined.slice(i + prefix.length);
+  const bytes = []; for (let p = 0; p + 1 < hex.length; p += 2) bytes.push(parseInt(hex.substr(p,2), 16));
+  return bytes.some(Number.isNaN) ? null : bytes;
+}
+
+/* ============ PID-Tabelle ============ */
+const STD_PIDS = [
+  {key:"speed", header:null, cmd:"010D", formula:"A", fails:0},
+  {key:"soc",   header:null, cmd:"015B", formula:"A*100/255", fails:0}
+];
+let customPids = [];
+try{ customPids = JSON.parse(localStorage.getItem("id7pids") || "[]"); }catch(e){}
+$("pidCfg").value = customPids.length ? JSON.stringify(customPids, null, 2) :
+`[
+  {
+    "key": "soc",
+    "header": "7E5",
+    "cmd": "22028C",
+    "formula": "A*100/250"
+  }
+]
+/* ↑ Beispiel – Beschreibung & Formel musst du für deinen ID.7 selbst prüfen.
+   Entferne diesen Kommentar, bevor du speicherst. */`;
+$("bSavePid").onclick = () => {
+  try{
+    const txt = $("pidCfg").value.replace(/\/\*[\s\S]*?\*\//g, "");
+    const arr = JSON.parse(txt);
+    if (!Array.isArray(arr)) throw new Error("Muss eine Liste sein");
+    arr.forEach(p => { if (!p.key || !p.cmd || !p.formula) throw new Error("key, cmd und formula sind Pflicht"); });
+    customPids = arr; try{ localStorage.setItem("id7pids", JSON.stringify(arr)); }catch(e){}
+    log("PIDs gespeichert: " + arr.length);
+  }catch(e){ log("PID-JSON ungültig: " + e.message); }
+};
+
+let polling = false;
+async function initAndPoll(){
+  const init = ["ATZ","ATE0","ATL0","ATS0","ATH0","ATAT1","ATSP6"];
+  for (const c of init){ const r = await send(c, c === "ATZ" ? 6000 : 3000); log(c + " → " + r.replace(/[\r\n]+/g," ").trim()); }
+  const pids = [...STD_PIDS.map(p => ({...p})), ...customPids.map(p => ({...p, fails:0}))];
+  const fns = new Map();
+  let curHeader = null;
+  polling = true;
+  setStatus("Verbunden: " + transport.name, "on");
+  while (polling){
+    let any = false;
+    for (const p of pids){
+      if (!polling) break;
+      if (p.fails >= 3) continue;
+      any = true;
+      try{
+        if (p.header !== curHeader){
+          await send("ATSH" + (p.header || "7DF"));
+          curHeader = p.header;
+        }
+        const raw = await send(p.cmd);
+        const mode = (parseInt(p.cmd.slice(0,2),16) + 0x40).toString(16).toUpperCase().padStart(2,"0");
+        const prefix = mode + p.cmd.slice(2);
+        const b = parseResp(raw, prefix);
+        if (!b){ p.fails++; if (p.fails >= 3) log(`PID ${p.cmd} (${p.key}) liefert keine Daten – wird übersprungen.`); continue; }
+        p.fails = 0;
+        let fn = fns.get(p); if (!fn){ fn = new Function("A","B","C","D","E","F", "return (" + p.formula + ");"); fns.set(p, fn); }
+        const v = fn(b[0],b[1],b[2],b[3],b[4],b[5]);
+        if (Number.isFinite(v)){ metrics[p.key] = v; derive(); }
+      }catch(e){ log("Fehler: " + e.message); if (!transport) return; p.fails++; }
+    }
+    if (!any){ log("Keine PID liefert Daten."); await new Promise(r => setTimeout(r, 1500)); }
+  }
+}
+function derive(){
+  if (metrics.power == null && metrics.voltage != null && metrics.current != null) metrics.power = metrics.voltage * metrics.current / 1000;
+}
+
+async function connect(kind){
+  stopAll();
+  try{
+    setStatus("Verbinde …", "");
+    transport = kind === "ble" ? await openBle() : await openWs($("wsUrl").value.trim());
+    attach(transport);
+    $("dlg").close();
+    await initAndPoll();
+  }catch(e){
+    log("✗ " + e.message); setStatus(e.message, ""); if (!$("dlg").open) $("dlg").showModal();
+  }
+}
+
+/* ============ UI ============ */
+$("bConnect").onclick = () => $("dlg").showModal();
+$("bClose").onclick = () => $("dlg").close();
+$("bDemo").onclick = () => { $("dlg").close(); startDemo(); keepAwake(); };
+$("bBle").onclick = () => { connect("ble"); keepAwake(); };
+$("bWs").onclick = () => { connect("ws"); keepAwake(); };
+$("bFull").onclick = () => { try{ (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(()=>{}); }catch(e){} };
+async function keepAwake(){ try{ await navigator.wakeLock?.request("screen"); }catch(e){} }
+if (location.hash === "#demo") startDemo();
+</script>
+</body>
+</html>
