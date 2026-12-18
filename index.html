@@ -66,6 +66,7 @@
 <dialog id="dlg">
   <h2>Verbindung</h2>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
+  <p id="err" style="color:#ff8a98;font-weight:600;margin-top:8px"></p>
   <div class="row">
     <button id="bDemo" class="primary">▶ Demo starten</button>
     <button id="bBle">Bluetooth-LE-Adapter</button>
@@ -225,12 +226,17 @@ const BLE_CANDIDATES = [
 async function openBle(){
   if (!navigator.bluetooth) throw new Error("Web Bluetooth fehlt in diesem Browser (Chrome oder Bluefy nutzen).");
   const dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices: BLE_CANDIDATES.map(c => c.svc)});
-  const srv = await dev.gatt.connect();
+  log("Gerät gewählt: " + (dev.name || dev.id));
+  setStatus("Verbinde mit " + (dev.name || "Adapter") + " …", "");
+  const srv = await Promise.race([dev.gatt.connect(), new Promise((_, rej) => setTimeout(() => rej(new Error("Adapter antwortet nicht. Ist Car Scanner Pro noch verbunden? Zündung an?")), 12000))]);
+  log("GATT verbunden");
+  try{ const all = await srv.getPrimaryServices(); log("Dienste: " + all.map(x => x.uuid.slice(0,8)).join(", ")); }catch(e){ log("Dienste nicht lesbar: " + e.message); }
   let rxC = null, txC = null;
   for (const c of BLE_CANDIDATES){
-    try{ const s = await srv.getPrimaryService(c.svc); rxC = await s.getCharacteristic(c.rx); txC = c.tx === c.rx ? rxC : await s.getCharacteristic(c.tx); break; }catch(e){}
+    try{ log("Versuche Dienst " + c.svc.toString(16).slice(0,8)); const s = await srv.getPrimaryService(c.svc); rxC = await s.getCharacteristic(c.rx); txC = c.tx === c.rx ? rxC : await s.getCharacteristic(c.tx); break; }catch(e){}
   }
-  if (!rxC) throw new Error("Kein passender Dienst am Adapter gefunden.");
+  if (!rxC) throw new Error("Kein passender Dienst am Adapter gefunden (Liste siehe Protokoll unten).");
+  log("Dienst gefunden, aktiviere Benachrichtigungen");
   const t = { onData:null, name: dev.name || "BLE-Adapter" };
   rxC.addEventListener("characteristicvaluechanged", e => t.onData && t.onData(new TextDecoder().decode(e.target.value)));
   await rxC.startNotifications();
@@ -356,13 +362,13 @@ function derive(){
 async function connect(kind){
   stopAll();
   try{
-    setStatus("Verbinde …", "");
+    setStatus("Verbinde …", ""); $("err").textContent = "";
     transport = kind === "ble" ? await openBle() : await openWs($("wsUrl").value.trim());
     attach(transport);
-    $("dlg").close();
+    $("dlg").close(); log("Starte Initialisierung");
     await initAndPoll();
   }catch(e){
-    log("✗ " + e.message); setStatus(e.message, ""); if (!$("dlg").open) $("dlg").showModal();
+    log("✗ " + e.name + ": " + e.message); setStatus(e.message, ""); $("err").textContent = "Fehler: " + e.message; if (!$("dlg").open) $("dlg").showModal();
   }
 }
 
