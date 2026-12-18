@@ -299,7 +299,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v34</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v35</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -317,6 +317,7 @@
     <button id="bSavePid">PIDs speichern</button>
     <button id="bClose">Schließen</button>
   </div>
+  <button id="bCopyLog" type="button" style="margin-top:8px">Protokoll kopieren</button>
   <div id="log"></div>
   <p style="margin-top:12px;font-size:11px">PID-Definitionen für die MEB-Plattform: <a href="https://github.com/OBDb">OBDb</a> (CC BY-SA 4.0) und <a href="https://github.com/meatpiHQ/wican-fw">WiCAN</a>.</p>
   <p style="margin-top:6px;font-size:11px">Fehlertexte: genormte SAE-J2012-Codes und Fehlerarten, Übersetzung mit DeepL. Herstellerspezifische VW-Codes haben keine öffentliche Beschreibung.</p>
@@ -329,7 +330,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v34</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v35</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -381,7 +382,8 @@ const isFresh = (k, ms = 8000) => { const t = mts[k]; return t != null && (demoT
 const shown = { speed:0, soc:0, power:0, batTemp:0 };   // geglättete Anzeige
 const $ = id => document.getElementById(id);
 const logEl = $("log");
-function log(s){ logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
+const logAll = [];
+function log(s){ logAll.push(new Date().toTimeString().slice(0,8) + " " + s); if (logAll.length > 400) logAll.shift(); logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
 function setStatus(t, mode){ $("status").textContent = t; $("dot").className = "dot " + (mode||""); }
 
 /* ============ Render-Schleife mit Glättung ============ */
@@ -1184,7 +1186,8 @@ async function initAndPoll(){
         const grp = p.group || (p.header ? "c" + p.header : "bms");
         if (grp !== curGroup){
           const cmds = GROUPS[grp] || ["ATSH" + p.header];
-          for (const c of cmds) await send(c, 3000);
+          const gl = (p.glog = (p.glog||0)+1) <= 2;
+          for (const c of cmds){ const rr = await send(c, 3000); if (gl) log("[" + grp + "] " + c + " → " + rr.replace(/[\r\n]+/g," ").trim()); }
           curGroup = grp;
         }
         if (p.cell){
@@ -1249,6 +1252,7 @@ window.addEventListener("unhandledrejection", e => { const m = e.reason && (e.re
 $("bWs").onclick = () => { connect("ws"); keepAwake(); };
 if (!document.documentElement.requestFullscreen) $("bFull").hidden = true;
 $("bFull").onclick = () => { try{ (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(()=>{}); }catch(e){} };
+$("bCopyLog").onclick = async () => { try{ await navigator.clipboard.writeText(logAll.join("\n")); flashStatus("Protokoll kopiert"); }catch(e){ flashStatus("Kopieren nicht möglich"); } };
 async function keepAwake(){ try{ await navigator.wakeLock?.request("screen"); }catch(e){} }
 if (hashRes.demo) startDemo();
 if (hashRes.applied) flashStatus("Einstellungen übernommen");
