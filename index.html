@@ -82,7 +82,7 @@
   .lim::before{content:attr(data-l);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font-size:10px;font-weight:600;line-height:1;padding-bottom:2px;color:var(--dim)}
   #dFoot{font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:6px}
 
-  #dTiles{grid-area:tiles;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(0,1fr));gap:8px}
+  #dTiles{grid-area:tiles;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(3,minmax(0,1fr));gap:8px}
   .st{background:var(--track);border-radius:16px;box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);padding:5px 10px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:3px;overflow:hidden}
   .st .lb{font-size:12px;letter-spacing:.05em;overflow:hidden;text-overflow:ellipsis}
   .st .num{font-size:clamp(22px,8.2vh,44px);white-space:nowrap}
@@ -107,7 +107,7 @@
     #dRangeW{text-align:left}
     #dFoot{display:none}
     .batt{height:30px;margin-top:10px}
-    #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(54px,1fr));gap:8px}
+    #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(3,minmax(54px,1fr));gap:8px}
     .st .num{font-size:clamp(26px,8vw,36px)}
   }
 
@@ -229,7 +229,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v25</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v26</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -258,7 +258,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v25</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v26</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -469,7 +469,6 @@ const TILES = [
   ["cost", "Kosten Fahrt",    "€"],
   ["c100", "Kosten/100 km",   "€"],
   ["temp", "Akku",            "°C"],
-  ["odo",  "km-Stand",  "km"],
   ["chg",  "Laden möglich", "kW"]
 ];
 $("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
@@ -478,7 +477,7 @@ const setT = (id, txt) => { const e = $(id); if (e.textContent !== txt) e.textCo
 const setS = (e, prop, val) => { if (e.style.getPropertyValue(prop) !== val) e.style.setProperty(prop, val); };
 const setC = (e, cls, on) => { if (e.classList.contains(cls) !== on) e.classList.toggle(cls, on); };
 const $dBatt = {};   // Elemente einmal holen
-for (const id of ["dFill","dLim","dSoc","dRangeW","dFoot","dPow","dPowBar","heroDot","tile_temp","tile_odo","dSocW"]) $dBatt[id] = document.getElementById(id);
+for (const id of ["dFill","dLim","dSoc","dRangeW","dFoot","dPow","dPowBar","heroDot","tile_temp","dSocW"]) $dBatt[id] = document.getElementById(id);
 
 /* Plausibilitätsfilter für die Anzeige */
 const tempOk = v => v != null && v >= -40 && v <= 80;
@@ -589,9 +588,7 @@ function renderDigital(){
   setT("t_c100", trip.dist >= 1 && avg != null && avg > 0 ? nf(avg * lossF() * priceEur(), 2) : "–");
   setT("t_temp", ti ? ti.text : "–");
   setT("t_chg", metrics.chgPow != null && metrics.chgPow >= 0 && metrics.chgPow <= 400 ? String(Math.round(metrics.chgPow)) : "–");
-  setT("t_odo", metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE"));
   setC($dBatt.tile_temp, "old", ti != null && !isFresh(metrics.tMin != null ? "tMin" : "batTemp", 120000));
-  setC($dBatt.tile_odo, "old", metrics.odo != null && !isFresh("odo", 1800000));
 }
 
 /* ============ Einstellungsdialog ============ */
@@ -785,8 +782,6 @@ const STD_PIDS = [
   // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
   {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
   {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300, opt:true},
-  // Kilometerstand (Kombiinstrument 0x17FC0076), 24 Bit
-  {key:"odo",     group:"kombi", cmd:"22295A", formula:"A*65536+B*256+C",                       every:300},
   // ---- Seite „Temperaturen“: wird nur abgefragt, solange diese Seite offen ist. Alles aus OBDb (ID.4), am ID.7 unbestätigt. ----
   // Akku-Kühlmittel: Austritt = Bytes A,B; Eintritt = Bytes C,D (vorzeichenbehaftet, /64 °C)
   {key:"bOut",    page:"temp", group:"bms", cmd:"22189D", formula:"N>=2 ? ((A*256+B)<<16>>16)/64 : null", also:{bIn:"N>=4 ? ((C*256+D)<<16>>16)/64 : null"}, every:6, opt:true},
