@@ -195,7 +195,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v13</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v14</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -224,7 +224,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v13</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v14</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und fließen in Energie, Kosten und Ladelimit-Strich ein.</p>
   <div class="cols">
     <div>
@@ -493,7 +493,7 @@ const TILES = [
   ["temp", "Akku",            "°C"],
   ["odo",  "Kilometerstand",  "km"]
 ];
-$("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
+$("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
 
 const setT = (id, txt) => { const e = $(id); if (e.textContent !== txt) e.textContent = txt; };
 const setS = (e, prop, val) => { if (e.style.getPropertyValue(prop) !== val) e.style.setProperty(prop, val); };
@@ -521,8 +521,7 @@ function tempInfo(){          // {text, min, max} oder null
 function energyInfo(){        // {kwh, approx} oder null
   const e = metrics.energy;
   if (e != null && e > 0 && e <= cfg.cap * 1.1) return { kwh:e, approx:false };
-  if (metrics.soc == null) return null;
-  return { kwh: metrics.soc / 100 * cfg.cap, approx:true };
+  return null;   // nur Werte direkt vom Auto, keine Schätzung
 }
 const tierOf = (soc, rng) => Math.max(soc == null ? 0 : soc >= 40 ? 0 : soc >= 20 ? 1 : 2, rng == null ? 0 : rng >= 150 ? 0 : rng >= 80 ? 1 : 2);
 let rangeHintDone = false;
@@ -549,7 +548,7 @@ function heroText(ctx){
     const avg = trip.kwh / trip.dist * 100;
     return { type:7, text:nf(avg, 1) + " kWh/100 km im Schnitt · " + nf(tripCost(trip), 2) + " €", tone:"ok" };
   }
-  if (sp <= 3 && lastTrip) return { type:8, text:"Letzte Fahrt " + nf(lastTrip.avg, 1) + " kWh/100 km · " + nf(lastTrip.dist, 1) + " km · " + nf(lastTrip.cost, 2) + " €", tone:"dim" };
+  if (sp <= 3 && lastTrip) return { type:8, text:"Letzte Fahrt " + nf(lastTrip.avg, 1) + " kWh/100 km · " + nf(lastTrip.dist, 1) + " km", tone:"dim" };
   return { type:9, text:"Bereit" + (soc == null ? "" : " · " + Math.round(soc) + " %") + rs, tone:"ok" };
 }
 let hero = { type:0, text:"", tone:"dim" }, heroCand = { type:-1, since:0 };
@@ -636,7 +635,7 @@ function lastBox(){
   const b = $("lastBox");
   if (!lastTrip){ b.innerHTML = "<b>Letzte Fahrt</b>Noch keine gespeichert."; return; }
   const d = new Date(lastTrip.ts);
-  b.innerHTML = "<b>Letzte Fahrt</b>" + d.toLocaleDateString("de-DE") + " · " + nf(lastTrip.dist, 1) + " km · " + nf(lastTrip.avg, 1) + " kWh/100 km · " + nf(lastTrip.cost, 2) + " € · Vmax " + Math.round(lastTrip.vmax) + " km/h";
+  b.innerHTML = "<b>Letzte Fahrt</b>" + d.toLocaleDateString("de-DE") + " · " + nf(lastTrip.dist, 1) + " km · " + nf(lastTrip.avg, 1) + " kWh/100 km · Vmax " + Math.round(lastTrip.vmax) + " km/h";
 }
 const fld = (v) => v == null ? "" : String(v).replace(".", ",");
 function openCfg(){
