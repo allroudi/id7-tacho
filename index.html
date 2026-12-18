@@ -302,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v38</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v39</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -320,6 +320,16 @@
     <button id="bSavePid">PIDs speichern</button>
     <button id="bClose">Schließen</button>
   </div>
+  <details id="scanBox" style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">Wert suchen (z. B. Reichweite)</summary>
+    <p style="margin-top:6px">Fragt nur lesend einen Bereich von Datenkennungen ab und meldet, wo die gesuchte Zahl vorkommt. Nur im Stand mit Verbindung, dauert einige Minuten, die Anzeige pausiert dabei.</p>
+    <label for="scTarget">Gesuchter Wert (so wie im Auto angezeigt, z. B. 189)</label>
+    <input id="scTarget" value="189" inputmode="decimal" autocomplete="off">
+    <label for="scEcu">Steuergerät</label>
+    <select id="scEcu"><option value="e710">0x710 Bordnetz/Energie</option><option value="bms">0x7B Batterie (BMS)</option><option value="kombi">0x76 Fahrzeug/Kombi</option><option value="drive">0x7C Antrieb</option><option value="hvac">0x746 Klima</option></select>
+    <div class="row"><div><label for="scFrom">Von (hex)</label><input id="scFrom" value="2A00" autocomplete="off" autocapitalize="characters"></div><div><label for="scTo">Bis (hex)</label><input id="scTo" value="2AFF" autocomplete="off" autocapitalize="characters"></div></div>
+    <div class="row"><button id="bScan" type="button">Suchlauf starten</button><button id="bScanStop" type="button">Abbrechen</button></div>
+    <div id="scMsg" style="margin-top:6px"></div><div id="scRes" style="margin-top:6px;font-size:12px;white-space:pre-wrap"></div>
+  </details>
   <button id="bCopyLog" type="button" style="margin-top:8px">Protokoll kopieren</button>
   <div id="log"></div>
   <p style="margin-top:12px;font-size:11px">PID-Definitionen für die MEB-Plattform: <a href="https://github.com/OBDb">OBDb</a> (CC BY-SA 4.0) und <a href="https://github.com/meatpiHQ/wican-fw">WiCAN</a>.</p>
@@ -333,7 +343,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v38</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v39</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -386,7 +396,7 @@ const shown = { speed:0, soc:0, power:0, batTemp:0 };   // geglättete Anzeige
 const $ = id => document.getElementById(id);
 const logEl = $("log");
 const logAll = [];
-function log(s){ logAll.push(new Date().toTimeString().slice(0,8) + " " + s); if (logAll.length > 400) logAll.shift(); logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
+function log(s){ logAll.push(new Date().toTimeString().slice(0,8) + " " + s); if (logAll.length > 3000) logAll.shift(); logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
 function setStatus(t, mode){ $("status").textContent = t; $("dot").className = "dot " + (mode||""); }
 
 /* ============ Render-Schleife mit Glättung ============ */
@@ -1192,6 +1202,7 @@ async function initAndPoll(){
     cycle++;
     let got = 0;
     if (dtcJob){ dtcJob = false; await dtcScan(); curGroup = ""; }
+    if (scanJob){ scanJob = false; await runScan(); curGroup = ""; }
     for (const p of pids){
       if (!polling) break;
       if (cycle % (p.every||1) !== 0 && cycle > 1) continue;
@@ -1268,6 +1279,37 @@ $("bWs").onclick = () => { connect("ws"); keepAwake(); };
 if (!document.documentElement.requestFullscreen) $("bFull").hidden = true;
 $("bFull").onclick = () => { try{ (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(()=>{}); }catch(e){} };
 $("bCopyLog").onclick = async () => { try{ await navigator.clipboard.writeText(logAll.join("\n")); flashStatus("Protokoll kopiert"); }catch(e){ flashStatus("Kopieren nicht möglich"); } };
+let scanJob = false, scanStop = false, scanBusy = false;
+async function runScan(){
+  scanBusy = true; scanStop = false;
+  const T = parseNum($("scTarget").value), grp = $("scEcu").value;
+  const from = parseInt($("scFrom").value, 16), to = parseInt($("scTo").value, 16);
+  const res = [];
+  const show = (m) => { $("scMsg").textContent = m; };
+  try{
+    if (!(T > 0) || !(from >= 0 && to >= from && to <= 0xFFFF && to - from <= 1024)){ show("Eingabe prüfen: Wert > 0, hex-Bereich höchstens 1024 Kennungen."); return; }
+    for (const c of GROUPS[grp]) await send(c, 3000);
+    await send("ATST40", 3000);
+    log("Suchlauf " + grp + " " + hx(from, 4) + "–" + hx(to, 4) + " nach " + T);
+    let hits = 0;
+    for (let d = from; d <= to && polling && !scanStop; d++){
+      const did = hx(d, 4); show("Suche " + did + " (" + (d - from + 1) + "/" + (to - from + 1) + "), Treffer: " + res.length + ", Antworten: " + hits);
+      let raw; try{ raw = await send("22" + did, 2500); }catch(e){ if (!transport) break; continue; }
+      const b = parseResp(raw, "62" + did);
+      if (!b || !b.length) continue;
+      hits++; log("DID " + did + " → " + b.map(x => hx(x)).join(" "));
+      const m = [];
+      const chk = (v, how) => { for (const f of [1, 0.1, 0.5, 0.25, 0.01, 2]) if (Math.abs(v * f - T) <= 1.01) m.push(how + (f !== 1 ? " ×" + f : "") + " = " + v); };
+      for (let i = 0; i < b.length; i++){ chk(b[i], "Byte " + i); if (i + 1 < b.length){ chk(b[i]*256 + b[i+1], "16 Bit ab " + i); const w = (b[i]*256 + b[i+1]) << 16 >> 16; if (w < 0) chk(w, "16 Bit vorz. ab " + i); } }
+      if (m.length){ res.push(did + ": " + m.join("; ") + "   [Rohdaten " + b.map(x => hx(x)).join(" ") + "]"); $("scRes").textContent = res.join("\n"); }
+    }
+    show((scanStop ? "Abgebrochen. " : "Fertig. ") + hits + " Kennungen haben geantwortet, " + res.length + " mit Treffer. Details im Protokoll (Knopf „Protokoll kopieren“).");
+    if (!res.length) $("scRes").textContent = "Kein Treffer in diesem Bereich.";
+    log("Suchlauf fertig: " + hits + " Antworten, " + res.length + " Treffer");
+  } finally { try{ await send("ATST32", 3000); }catch(e){} scanBusy = false; }
+}
+$("bScan").onclick = () => { if (!polling){ $("scMsg").textContent = "Erst mit dem Adapter verbinden."; return; } if (scanBusy || scanJob) return; if (isFresh("speed") && metrics.speed > 5){ $("scMsg").textContent = "Nur im Stand möglich."; return; } scanJob = true; $("scRes").textContent = ""; $("scMsg").textContent = "Startet nach der laufenden Abfrage …"; };
+$("bScanStop").onclick = () => { scanStop = true; scanJob = false; };
 async function keepAwake(){ try{ await navigator.wakeLock?.request("screen"); }catch(e){} }
 if (hashRes.demo) startDemo();
 if (hashRes.applied) flashStatus("Einstellungen übernommen");
