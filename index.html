@@ -106,6 +106,15 @@
     .st .num{font-size:clamp(21px,6vw,26px)}
   }
 
+  /* ---------- Seite Temperaturen ---------- */
+  #temp{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:6px 18px 16px;align-content:start}
+  #temp .sc{gap:8px;padding:12px 14px}
+  #temp .sc h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:700}
+  #temp .tg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+  #temp .st{min-height:62px}
+  #temp .st .num{font-size:clamp(20px,4.6vh,28px)}
+  @media (max-aspect-ratio: 1/1){ #temp{grid-template-columns:minmax(0,1fr);padding:0 16px 12px} #temp .st .num{font-size:clamp(22px,6.4vw,28px)} }
+
   /* ---------- Tacho-Ansicht: bleibt immer dunkel ---------- */
   #tacho{flex:1;min-height:0;display:grid;gap:10px;padding:10px;grid-template-columns:1fr 1.5fr 1fr;grid-template-areas:"pow speed soc";
     background:#06080c;color:#e8eef7;
@@ -194,8 +203,10 @@
   <section id="dTiles"></section>
 </main>
 
+<main id="temp" hidden></main>
+
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v16</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v17</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -224,7 +235,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v16</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v17</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -268,7 +279,8 @@
 /* ============ Zustand ============ */
 const metrics = {            // Rohwerte (null = keine Daten)
   speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, odo:null,
-  tMin:null, tMax:null, energy:null, capObd:null, chgI:null, chgPow:null
+  tMin:null, tMax:null, energy:null, capObd:null, chgI:null, chgPow:null,
+  bIn:null, bOut:null, mot:null, rot:null, drvIn:null, drvEcu:null, acPow:null, acRpm:null, evap:null, cabin:null, outT:null
 };
 const mts = {};              // Zeitstempel (ms) der letzten gültigen Messung je Wert – erkennt veraltete Daten (Auto aus)
 const isFresh = (k, ms = 8000) => { const t = mts[k]; return t != null && (demoTimer != null || Date.now() - t <= ms); };
@@ -363,7 +375,7 @@ function frame(now){
   $("miV").textContent = fmt(metrics.voltage, 0);
   $("miA").textContent = fmt(metrics.current, 0);
   $("miO").textContent = metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE");
-  if (view === "digital") renderDigital();
+  if (view === "digital") renderDigital(); else if (view === "temp") renderTemp();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -471,15 +483,37 @@ setInterval(() => {
   if (++saveCnt % 10 === 0) saveTrip();
 }, 1000);
 
+/* ============ Seite Temperaturen ============ */
+const TEMP_SECTIONS = [
+  ["Akku", [["tMin","Zellen min","°C","t"],["tMax","Zellen max","°C","t"],["bIn","Kühlm. Ein","°C","t"],["bOut","Kühlm. Aus","°C","t"]]],
+  ["Antrieb", [["mot","Motor","°C","t"],["rot","Rotor","°C","t"],["drvIn","Kühlm. Ein","°C","t"],["drvEcu","Steuergerät","°C","t"]]],
+  ["Klimaanlage", [["acPow","Kompressor","kW","k"],["acRpm","Drehzahl","U/min","r"],["evap","Verdampfer","°C","t"],["cabin","Innenraum","°C","t"],["outT","Außen","°C","t"]]]
+];
+$("temp").innerHTML = TEMP_SECTIONS.map(([h, items]) => `<section class="sc"><h3>${h}</h3><div class="tg">` +
+  items.map(([k,l,u]) => `<div class="st"><div class="lb">${l}</div><div class="num"><span id="tp_${k}">–</span><small>${u}</small></div></div>`).join("") + `</div></section>`).join("");
+const TEMP_FMT = {
+  t: v => v >= -40 && v <= 250 ? (v < 0 ? "−" + nf(-v, 1) : nf(v, 1)) : null,
+  k: v => v >= 0 && v <= 15000 ? nf(v / 1000, 2) : null,
+  r: v => v >= 0 && v <= 12000 ? String(Math.round(v)) : null
+};
+function renderTemp(){
+  for (const [, items] of TEMP_SECTIONS) for (const [k, , , f] of items){
+    const v = metrics[k], txt = v != null && isFresh(k, 90000) ? TEMP_FMT[f](v) : null;
+    setT("tp_" + k, txt == null ? "–" : txt);
+  }
+}
+
 /* ============ Ansicht ============ */
+const VIEWS = ["digital","temp","tacho"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen", tacho:"Tacho" };
 let view = "digital";
 try{ view = localStorage.getItem("id7view") || "digital"; }catch(e){}
 function setView(v){
   view = v; try{ localStorage.setItem("id7view", v); }catch(e){}
-  $("digi").hidden = v !== "digital"; $("tacho").hidden = v !== "tacho";
-  $("bView").textContent = v === "digital" ? "Tacho" : "Digital";
+  if (!VIEWS.includes(v)) v = view = "digital";
+  $("digi").hidden = v !== "digital"; $("temp").hidden = v !== "temp"; $("tacho").hidden = v !== "tacho";
+  $("bView").textContent = VIEW_NAME[VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]];
 }
-$("bView").onclick = () => setView(view === "digital" ? "tacho" : "digital");
+$("bView").onclick = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
 setView(view);
 
 /* ============ Digitale Ansicht ============ */
@@ -685,7 +719,7 @@ function startDemo(){
     metrics.speed = Math.max(0, v); metrics.power = power; metrics.soc = soc;
     metrics.batTemp = 24 + t*0.02; metrics.voltage = 380 + 15*Math.sin(t/20) - power*0.04;
     metrics.current = power*1000/metrics.voltage; metrics.range = soc*4.7; metrics.odo = 12345 + t/360;
-    metrics.tMin = metrics.batTemp - 1.5; metrics.tMax = metrics.batTemp + 1.5; metrics.energy = soc/100*cfg.cap; metrics.capObd = 77; metrics.chgI = 190; metrics.chgPow = metrics.voltage * 190 / 1000;
+    metrics.tMin = metrics.batTemp - 1.5; metrics.tMax = metrics.batTemp + 1.5; metrics.energy = soc/100*cfg.cap; metrics.capObd = 77; metrics.bIn = metrics.batTemp - 2; metrics.bOut = metrics.batTemp + 1; metrics.mot = 62 + power*0.15; metrics.rot = 70 + power*0.12; metrics.drvIn = 45 + power*0.05; metrics.drvEcu = 55 + power*0.08; metrics.acPow = 900 + 300*Math.sin(t/7); metrics.acRpm = 2800; metrics.evap = 6; metrics.cabin = 21.5; metrics.outT = 4.5; metrics.chgI = 190; metrics.chgPow = metrics.voltage * 190 / 1000;
     const ts = Date.now(); for (const k in metrics) mts[k] = ts;
   }, 100);
 }
@@ -786,7 +820,9 @@ const MEB_INIT = ["ATSP7","ATCP17","ATSHFC007B","ATFCSH17FC007B","ATCRA17FE007B"
 const GROUPS = {
   bms:   MEB_INIT,
   kombi: ["ATSP7","ATCP17","ATSHFC0076","ATFCSH17FC0076","ATCRA17FE0076","ATFCSD300000","ATFCSM1"],
-  e710:  ["ATSP6","ATSH710","ATFCSH710","ATCRA77A","ATFCSD300000","ATFCSM1"]
+  e710:  ["ATSP6","ATSH710","ATFCSH710","ATCRA77A","ATFCSD300000","ATFCSM1"],
+  drive: ["ATSP7","ATCP17","ATSHFC007C","ATFCSH17FC007C","ATCRA17FE007C","ATFCSD300000","ATFCSM1"],
+  hvac:  ["ATSP6","ATSH746","ATFCSH746","ATCRA7B0","ATFCSD300000","ATFCSM1"]
 };
 const STD_PIDS = [
   {key:"speed",   header:null, cmd:"22F40D", formula:"A",                                     every:1},
@@ -805,8 +841,23 @@ const STD_PIDS = [
   {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
   {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300, opt:true},
   // Kilometerstand (Kombiinstrument 0x17FC0076), 24 Bit
-  {key:"odo",     group:"kombi", cmd:"22295A", formula:"A*65536+B*256+C",                       every:300}
+  {key:"odo",     group:"kombi", cmd:"22295A", formula:"A*65536+B*256+C",                       every:300},
+  // ---- Seite „Temperaturen“: wird nur abgefragt, solange diese Seite offen ist. Alles aus OBDb (ID.4), am ID.7 unbestätigt. ----
+  // Akku-Kühlmittel: Austritt = Bytes A,B; Eintritt = Bytes C,D (vorzeichenbehaftet, /64 °C)
+  {key:"bOut",    page:"temp", group:"bms", cmd:"22189D", formula:"N>=2 ? ((A*256+B)<<16>>16)/64 : null", also:{bIn:"N>=4 ? ((C*256+D)<<16>>16)/64 : null"}, every:6, opt:true},
+  // Antriebssteuergerät 0x17FC007C: 32-Bit-Gleitkommazahlen (°C)
+  {key:"mot",     page:"temp", group:"drive", cmd:"224672", formula:"N>=4 ? f32(A,B,C,D) : null",    every:8, opt:true},
+  {key:"rot",     page:"temp", group:"drive", cmd:"222CCC", formula:"N>=4 ? f32(A,B,C,D) : null",    every:8, opt:true},
+  {key:"drvIn",   page:"temp", group:"drive", cmd:"224FAE", formula:"N>=4 ? f32(A,B,C,D) : null",    every:8, opt:true},
+  {key:"drvEcu",  page:"temp", group:"drive", cmd:"220805", formula:"N>=4 ? f32(A,B,C,D) : null",    every:8, opt:true},
+  // Klimasteuergerät (11 Bit, 0x746 → 0x7B0). Kompressorleistung = Bytes F,G in Watt (65535 = ungültig)
+  {key:"acPow",   page:"temp", group:"hvac", cmd:"220800", formula:"N>=7 && !(F===255 && G===255) ? F*256+G : null", every:6, opt:true},
+  {key:"acRpm",   page:"temp", group:"hvac", cmd:"222603", formula:"A*100",                         every:6, opt:true},
+  {key:"evap",    page:"temp", group:"hvac", cmd:"222612", formula:"N>=2 ? ((A*256+B)<<16>>16)/10 : null", every:8, opt:true},
+  {key:"cabin",   page:"temp", group:"hvac", cmd:"222613", formula:"N>=2 ? ((A*256+B)<<16>>16)/10 : null", every:8, opt:true},
+  {key:"outT",    page:"temp", group:"hvac", cmd:"22260A", formula:"A*0.5-50",                      every:8, opt:true}
 ];
+const f32 = (a,b,c,d) => { const v = new DataView(new ArrayBuffer(4)); v.setUint8(0,a); v.setUint8(1,b); v.setUint8(2,c); v.setUint8(3,d); return v.getFloat32(0); };
 let customPids = [];
 try{ customPids = JSON.parse(localStorage.getItem("id7pids2") || "[]"); }catch(e){}
 $("pidCfg").value = customPids.length ? JSON.stringify(customPids, null, 2) : "[]";
@@ -838,6 +889,7 @@ async function initAndPoll(){
     for (const p of pids){
       if (!polling) break;
       if (cycle % (p.every||1) !== 0 && cycle > 1) continue;
+      if (p.page && p.page !== view) continue;   // Seiten-PIDs nur bei geöffneter Seite
       if (p.skip > 0){ p.skip--; continue; }
       try{
         const grp = p.group || (p.header ? "c" + p.header : "bms");
@@ -856,9 +908,14 @@ async function initAndPoll(){
           continue;
         }
         p.fails = 0; p.bo = 0; got++;
-        let fn = fns.get(p); if (!fn){ fn = new Function("A","B","C","D","E","F","N", "return (" + p.formula + ");"); fns.set(p, fn); }
-        const v = fn(b[0],b[1],b[2],b[3],b[4],b[5],b.length);
+        let fn = fns.get(p); if (!fn){ fn = new Function("A","B","C","D","E","F","G","H","N", "return (" + p.formula + ");"); fns.set(p, fn); }
+        const v = fn(b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b.length);
         if (Number.isFinite(v)){ metrics[p.key] = v; mts[p.key] = Date.now(); derive(); }
+        if (p.also) for (const k in p.also){
+          let fa = fns.get(p.also[k]); if (!fa){ fa = new Function("A","B","C","D","E","F","G","H","N", "return (" + p.also[k] + ");"); fns.set(p.also[k], fa); }
+          const va = fa(b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b.length);
+          if (Number.isFinite(va)){ metrics[k] = va; mts[k] = Date.now(); }
+        }
       }catch(e){ log("Fehler: " + e.message); if (!transport) return; p.fails++; }
     }
     if (!polling) break;      // Adapter getrennt: Meldung „Adapter getrennt“ nicht überschreiben
