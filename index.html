@@ -230,7 +230,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v29</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v30</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -259,7 +259,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v29</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v30</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -554,7 +554,7 @@ function rangeHint(){         // einmaliger Hinweis im Protokoll, wenn die Reich
 
 /* Hero-Satz: type = Priorität (1 = wichtigste). Typ 1–3 sofort, alle anderen erst nach 1,5 s Stabilität. */
 function heroText(ctx){
-  const { sp, pw, soc, rng, tier, connected } = ctx, p0 = pw == null ? 0 : Math.round(pw);
+  const { sp, pw, soc, rng, tier, connected, ecoTip } = ctx, p0 = pw == null ? 0 : Math.round(pw);
   if (!connected) return { type:1, text:"Nicht verbunden – oben auf Verbinden tippen", tone:"dim" };
   if (sp == null) return { type:2, text:"Keine Daten – Zündung an / Ready?", tone:"mid" };
   if (soc != null && soc < 10) return { type:3, text:"Akku kritisch – bald laden", tone:"bad" };
@@ -563,9 +563,10 @@ function heroText(ctx){
   if (soc != null && tier === 1 && soc < 25) return { type:4.5, text:"Akku wird knapp" + rs, tone:"mid" };
   if (pw != null && pw <= -5) return { type:5, text:"Rekuperiert " + Math.abs(p0) + " kW", tone:"acc" };
   if (pw != null && pw >= 100) return { type:6, text:"Volle Leistung " + p0 + " kW", tone:"mid" };
+  if (ecoTip) return { type:6.5, text:ecoTip, tone:"ok" };
   if (sp > 3 && trip.dist >= 1){
     const avg = trip.kwh / trip.dist * 100;
-    return { type:7, text:nf(avg, 1) + " kWh/100 km im Schnitt · " + nf(tripCost(trip), 2) + " €", tone:"ok" };
+    return { type:7, text:nf(avg, 1) + " kWh/100 km im Schnitt", tone:"ok" };
   }
   if (sp <= 3 && lastTrip) return { type:8, text:"Letzte Fahrt " + nf(lastTrip.avg, 1) + " kWh/100 km · " + nf(lastTrip.dist, 1) + " km", tone:"dim" };
   return { type:9, text:"Bereit" + (soc == null ? "" : " · " + Math.round(soc) + " %") + rs, tone:"ok" };
@@ -589,7 +590,13 @@ function renderDigital(){
   const rng = rangeKm(), tier = tierOf(soc, rng);
   rangeHint();
   const connected = demoTimer != null || (transport != null && polling);
-  updateHero({ sp, pw, soc, rng, tier, connected });
+  const ei = spOk ? ecoInfo(sp) : null, en0 = energyInfo();
+  let ecoTip = null;     // Reichweitengewinn beim Eco-Tempo; Energie nur vom Auto (OBD)
+  if (ei && ei.learned && ei.eff != null && ei.eff < 95 && sp >= 40 && en0 && isFresh("energy", 900000)){
+    const m = ecoModel(), d = Math.round(en0.kwh * (100/ecoC(m, ei.vopt) - 100/ecoC(m, sp)));
+    if (d >= 10) ecoTip = "Mit " + ei.vopt + " statt " + Math.round(sp) + " km/h: +" + d + " km Reichweite";
+  }
+  updateHero({ sp, pw, soc, rng, tier, connected, ecoTip });
 
   setT("dSpeed", sp == null ? "–" : String(Math.round(shown.speed)));
   const p = pw == null ? null : Math.round(shown.power);
@@ -630,7 +637,6 @@ function renderDigital(){
   setT("t_cost", nf(tripCost(trip), 2));
   setT("t_c100", trip.dist >= 1 && avg != null && avg > 0 ? nf(avg * lossF() * priceEur(), 2) : "–");
   setT("t_temp", ti ? ti.text : "–");
-  const ei = spOk ? ecoInfo(sp) : null;
   setT("t_eco", ei ? String(ei.vopt) : "–");
   if (!$ecoLb) $ecoLb = document.querySelector("#tile_eco .lb");
   setT2($ecoLb, "Eco-Tempo" + (ei && ei.eff != null ? " · " + ei.eff + " %" : ""));
