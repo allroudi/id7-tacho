@@ -302,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v40</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v41</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -343,7 +343,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v40</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v41</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -869,6 +869,7 @@ function heroText(ctx){
   const rs = rng == null ? "" : " · " + rng + " km";
   if (soc != null && tier === 2) return { type:4, text:"Akku niedrig" + rs, tone:"bad" };
   if (soc != null && tier === 1 && soc < 25) return { type:4.5, text:"Akku wird knapp" + rs, tone:"mid" };
+  if (sp < 1 && pw != null && pw <= -1.5) return { type:4.8, text:"Lädt mit " + Math.abs(p0) + " kW", tone:"acc" };
   if (pw != null && pw <= -5) return { type:5, text:"Rekuperiert " + Math.abs(p0) + " kW", tone:"acc" };
   if (pw != null && pw >= 100) return { type:6, text:"Volle Leistung " + p0 + " kW", tone:"mid" };
   if (ecoTip) return { type:6.5, text:ecoTip, tone:"ok" };
@@ -890,7 +891,7 @@ function updateHero(ctx){
 }
 
 const TIER_COL = ["var(--ok)", "var(--mid)", "var(--bad)"];
-let $ecoLb = null;
+let $ecoLb = null, $chgLb = null;
 const setT2 = (e, t) => { if (e.textContent !== t) e.textContent = t; };
 function renderDigital(){
   const spOk = isFresh("speed"), pwOk = spOk && isFresh("power");
@@ -909,7 +910,8 @@ function renderDigital(){
   setT("dSpeed", sp == null ? "–" : String(Math.round(shown.speed)));
   const p = pw == null ? null : Math.round(shown.power);
   setT("dPow", p == null ? "–" : p < 0 ? "−" + Math.abs(p) : String(p));
-  setT("dPowState", pw == null ? "–" : pw < -1 ? "Rekuperation" : pw > 1 ? "Antrieb" : "Leerlauf");
+  const charging = sp != null && sp < 1 && pw != null && pw <= -1.5;
+  setT("dPowState", pw == null ? "–" : charging ? "Lädt" : pw < -1 ? "Rekuperation" : pw > 1 ? "Antrieb" : "Leerlauf");
   const bar = $dBatt.dPowBar, min = -80, max = 220, z = (0 - min)/(max - min)*100;
   if (pw != null){
     const pct = Math.max(min, Math.min(max, shown.power))/(max - min)*100;
@@ -949,7 +951,10 @@ function renderDigital(){
   if (!$ecoLb) $ecoLb = document.querySelector("#tile_eco .lb");
   setT2($ecoLb, "Eco-Tempo" + (ei && ei.eff != null ? " · " + ei.eff + " %" : ""));
   setC($("tile_eco"), "old", ei != null && !ei.learned);
-  setT("t_chg", metrics.chgPow != null && metrics.chgPow >= 0 && metrics.chgPow <= 400 ? String(Math.round(metrics.chgPow)) : "–");
+  const mx = metrics.chgPow != null && metrics.chgPow >= 0 && metrics.chgPow <= 400 ? Math.round(metrics.chgPow) : null;
+  if (!$chgLb) $chgLb = document.querySelector("#tile_chg .lb");
+  setT2($chgLb, charging ? "Lädt jetzt" + (mx != null ? " · max. " + mx : "") : "Ladeleistung (max.)");
+  setT("t_chg", charging ? String(Math.round(Math.abs(shown.power))) : mx != null ? String(mx) : "–");
   setC($dBatt.tile_temp, "old", ti != null && !isFresh("batTemp", 120000));
 }
 
