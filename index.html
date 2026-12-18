@@ -57,7 +57,7 @@
   .unit{font-size:.36em;font-weight:600;color:var(--dim);margin-left:.3em;letter-spacing:.02em}
   .old{opacity:.55}
 
-  #hero{grid-area:hero;display:flex;align-items:center;gap:10px;font-size:21px;font-weight:600;min-height:28px;min-width:0}
+  #hero{grid-area:hero;display:flex;align-items:center;gap:10px;font-size:24px;font-weight:600;min-height:28px;min-width:0}
   #hero i{width:10px;height:10px;border-radius:50%;flex:0 0 auto;background:var(--dim)}
   #heroTxt{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
@@ -66,13 +66,13 @@
   #dMid{grid-area:mid;display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
   #dPowC{flex:1;justify-content:space-between}
   #dAkkuC{flex:1.35;justify-content:space-between}
-  #dPowW{font-size:clamp(34px,min(7vw,12vh),72px);white-space:nowrap}
+  #dPowW{font-size:clamp(38px,min(9vw,14vh),92px);white-space:nowrap}
   .pbar{position:relative;height:12px;border-radius:99px;background:var(--track);box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);overflow:hidden}
   .pbar i{position:absolute;top:3px;bottom:3px;border-radius:99px;background-color:var(--ink);opacity:.85}
   .pbar .zero{position:absolute;top:0;bottom:0;width:2px;left:26.67%;background:var(--dim);opacity:.7}
   .akhead{display:flex;justify-content:space-between;align-items:flex-end;gap:8px}
   .akhead>div{min-width:0}
-  #dSocW{font-size:clamp(34px,min(7vw,12vh),64px);white-space:nowrap}
+  #dSocW{font-size:clamp(38px,min(9vw,13vh),84px);white-space:nowrap}
   #dRangeW{text-align:right;font-size:clamp(20px,min(4.2vw,7.2vh),38px);white-space:nowrap}
   .batt{position:relative;height:30px;border-radius:10px;background:var(--track2);margin:17px 10px 0 0;
     box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l)}
@@ -84,26 +84,27 @@
 
   #dTiles{grid-area:tiles;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(0,1fr));gap:10px}
   .st{background:var(--track);border-radius:16px;box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);padding:5px 10px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:3px;overflow:hidden}
-  .st .lb{font-size:10px;letter-spacing:.05em;overflow:hidden;text-overflow:ellipsis}
-  .st .num{font-size:clamp(17px,3.5vh,24px);white-space:nowrap}
-  .st .num small{font-size:.5em;font-weight:600;color:var(--dim);margin-left:.25em;letter-spacing:.02em}
+  .st .lb{font-size:11px;letter-spacing:.05em;overflow:hidden;text-overflow:ellipsis}
+  .st .num{font-size:clamp(22px,6.4vh,40px);white-space:nowrap}
+  .st .num small{font-size:.4em;font-weight:600;color:var(--dim);margin-left:.25em;letter-spacing:.02em}
 
   @media (max-aspect-ratio:1/1){
     #digi{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(auto,1fr);align-content:start;gap:10px;padding:0 16px 12px;
       grid-template-areas:"hero" "speed" "mid" "tiles"}
     #dMid,#dSpeedC,#dTiles{min-height:auto}
+    #digi{overflow-y:auto;-webkit-overflow-scrolling:touch}
     #status{font-size:12px}
     #hero{font-size:15px;min-height:24px}
     #dSpeedC{padding:8px 16px 6px}
-    #dSpeedC .big{font-size:clamp(100px,31vw,160px);padding:2px 0}
+    #dSpeedC .big{font-size:clamp(110px,34vw,200px);padding:0}
     #dMid{gap:10px}
     #dPowC{flex:none;gap:6px}
     #dAkkuC{flex:none;gap:2px}
-    #dPowW,#dSocW{font-size:clamp(40px,11.5vw,56px)}
+    #dPowW,#dSocW{font-size:clamp(48px,15vw,68px)}
     #dRangeW{font-size:clamp(24px,7.5vw,34px)}
     .batt{height:36px}
-    #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(46px,1fr));gap:8px}
-    .st .num{font-size:clamp(21px,6vw,26px)}
+    #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(54px,1fr));gap:8px}
+    .st .num{font-size:clamp(26px,8vw,36px)}
   }
 
   /* ---------- Seite Temperaturen ---------- */
@@ -112,8 +113,8 @@
   #temp .sc h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:700}
   #temp .tg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
   #temp .st{min-height:62px}
-  #temp .st .num{font-size:clamp(20px,4.6vh,28px)}
-  @media (max-aspect-ratio: 1/1){ #temp{grid-template-columns:minmax(0,1fr);padding:0 16px 12px} #temp .st .num{font-size:clamp(22px,6.4vw,28px)} }
+  #temp .st .num{font-size:clamp(24px,6.4vh,38px)}
+  @media (max-aspect-ratio: 1/1){ #temp{grid-template-columns:minmax(0,1fr);padding:0 16px 12px} #temp .st .num{font-size:clamp(30px,9vw,40px)} }
 
   /* ---------- Tacho-Ansicht: bleibt immer dunkel ---------- */
   #tacho{flex:1;min-height:0;display:grid;gap:10px;padding:10px;grid-template-columns:1fr 1.5fr 1fr;grid-template-areas:"pow speed soc";
@@ -170,14 +171,7 @@
   <button id="bFull" title="Vollbild" aria-label="Vollbild">⛶</button>
 </header>
 
-<main id="tacho" hidden>
-  <section class="card" id="cPow"><svg id="gPow" viewBox="0 0 300 300"></svg></section>
-  <section class="card" id="cSpeed"><svg id="gSpeed" viewBox="0 0 400 400"></svg></section>
-  <section class="side" id="cSoc" style="grid-area:soc">
-    <div class="card" style="flex:1.5"><svg id="gSoc" viewBox="0 0 300 300"></svg></div>
-    <div class="card" style="flex:1"><div class="mini" id="mini"></div></div>
-  </section>
-</main>
+
 
 <main id="digi">
   <div id="hero"><i id="heroDot"></i><span id="heroTxt"></span></div>
@@ -206,7 +200,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v17</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v19</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -235,7 +229,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v17</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v19</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -290,91 +284,12 @@ const logEl = $("log");
 function log(s){ logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
 function setStatus(t, mode){ $("status").textContent = t; $("dot").className = "dot " + (mode||""); }
 
-/* ============ Gauge-Bau (SVG) ============ */
-const NS = "http://www.w3.org/2000/svg";
-function el(tag, attrs, parent){ const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
-function pt(cx, cy, r, deg){ const a = deg*Math.PI/180; return [cx + r*Math.cos(a), cy + r*Math.sin(a)]; }
-function arcPath(cx, cy, r, a0, a1){
-  const [x0,y0] = pt(cx,cy,r,a0), [x1,y1] = pt(cx,cy,r,a1);
-  const large = Math.abs(a1-a0) > 180 ? 1 : 0, sweep = a1 >= a0 ? 1 : 0;
-  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${large} ${sweep} ${x1.toFixed(2)} ${y1.toFixed(2)}`;
-}
-
-function makeGauge(svg, o){
-  // o: min,max,major,minor,unit,label,size,start,sweep,zero,colorFn,decimals,needle
-  const S = o.size, cx = S/2, cy = S/2, R = S*0.42;
-  const start = o.start ?? 135, sweep = o.sweep ?? 270, end = start + sweep;
-  const ang = v => start + (Math.min(o.max, Math.max(o.min, v)) - o.min) / (o.max - o.min) * sweep;
-  svg.innerHTML = "";
-  const defs = el("defs", {}, svg);
-  const glow = el("filter", {id:"glow"+S+o.label, x:"-30%", y:"-30%", width:"160%", height:"160%"}, defs);
-  el("feGaussianBlur", {stdDeviation: S*0.008}, glow);
-  // Hintergrundbogen
-  el("path", {d:arcPath(cx,cy,R,start,end), fill:"none", stroke:"#1a2230", "stroke-width":S*0.045, "stroke-linecap":"round"}, svg);
-  // Ticks
-  const g = el("g", {}, svg);
-  for (let v = o.min; v <= o.max + 1e-6; v += o.minor){
-    const a = ang(v), major = Math.abs((v - o.min) % o.major) < 1e-6 || Math.abs(((v - o.min) % o.major) - o.major) < 1e-6;
-    const [x0,y0] = pt(cx,cy,R - S*0.045, a), [x1,y1] = pt(cx,cy,R - S*(major?0.09:0.065), a);
-    el("line", {x1:x0,y1:y0,x2:x1,y2:y1, stroke: major ? "#9fb0c6" : "#3a4658", "stroke-width": major ? S*0.007 : S*0.004}, g);
-    if (major){
-      const [tx,ty] = pt(cx,cy,R - S*0.135, a);
-      const t = el("text", {x:tx,y:ty, fill:"#8fa0b6", "font-size":S*0.04, "text-anchor":"middle", "dominant-baseline":"central", "font-weight":600}, g);
-      t.textContent = Math.round(v);
-    }
-  }
-  const val = el("path", {d:"", fill:"none", "stroke-width":S*0.045, "stroke-linecap":"round", filter:`url(#glow${S}${o.label})`}, svg);
-  const val2 = el("path", {d:"", fill:"none", "stroke-width":S*0.045, "stroke-linecap":"round"}, svg);
-  let needle = null, hub = null;
-  if (o.needle){
-    needle = el("line", {stroke:"#ff4d5e", "stroke-width":S*0.012, "stroke-linecap":"round"}, svg);
-    hub = el("circle", {cx, cy, r:S*0.03, fill:"#0e131b", stroke:"#ff4d5e", "stroke-width":S*0.008}, svg);
-  }
-  const num = el("text", {x:cx, y:cy + (o.needle ? S*0.2 : S*0.04), fill:"#e8eef7", "font-size":S*(o.needle?0.17:0.13), "text-anchor":"middle", "font-weight":700, "font-variant-numeric":"tabular-nums"}, svg);
-  const unit = el("text", {x:cx, y:cy + (o.needle ? S*0.27 : S*0.11), fill:"#6b7a90", "font-size":S*0.045, "text-anchor":"middle", "letter-spacing":S*0.004}, svg);
-  unit.textContent = o.unit;
-  const lab = el("text", {x:cx, y:cy + (o.needle ? S*0.33 : S*0.18), fill:"#8fa0b6", "font-size":S*0.04, "text-anchor":"middle", "font-weight":600}, svg);
-  lab.textContent = o.label.toUpperCase();
-
-  return function update(v, has){
-    const a0 = ang(o.zero ?? o.min), a1 = ang(has ? v : (o.zero ?? o.min));
-    const col = o.colorFn ? o.colorFn(v) : "#35c6ff";
-    val.setAttribute("d", has && Math.abs(a1-a0) > 0.1 ? arcPath(cx,cy,R,a0,a1) : "");
-    val.setAttribute("stroke", col); val.setAttribute("opacity", ".55");
-    val2.setAttribute("d", has && Math.abs(a1-a0) > 0.1 ? arcPath(cx,cy,R,a0,a1) : "");
-    val2.setAttribute("stroke", col);
-    if (needle){
-      const [x,y] = pt(cx,cy,R - S*0.05, a1), [bx,by] = pt(cx,cy,-S*0.05, a1);
-      needle.setAttribute("x1",bx); needle.setAttribute("y1",by); needle.setAttribute("x2",x); needle.setAttribute("y2",y);
-    }
-    num.textContent = has ? v.toFixed(o.decimals ?? 0) : "–";
-  };
-}
-
-const updSpeed = makeGauge($("gSpeed"), {size:400, min:0, max:200, major:20, minor:10, unit:"KM/H", label:"Geschwindigkeit", needle:true,
-  colorFn: v => v > 130 ? "#ff5468" : v > 100 ? "#ffb020" : "#35c6ff"});
-const updPow = makeGauge($("gPow"), {size:300, min:-80, max:220, major:40, minor:20, zero:0, unit:"KW", label:"Leistung",
-  colorFn: v => v < 0 ? "#38e08a" : v > 150 ? "#ffb020" : "#35c6ff"});
-const updSoc = makeGauge($("gSoc"), {size:300, min:0, max:100, major:20, minor:10, unit:"% LADESTAND", label:"Batterie",
-  colorFn: v => v < 15 ? "#ff5468" : v < 30 ? "#ffb020" : "#38e08a"});
-
-/* Mini-Anzeigen */
-$("mini").innerHTML = ["Batt °C|miT","Volt|miV","Ampere|miA","km-Stand|miO"].map(s => { const [l,i] = s.split("|"); return `<div><b id="${i}">–</b><span>${l}</span></div>`; }).join("");
-function fmt(v, d){ return v == null ? "–" : v.toFixed(d); }
-
 /* ============ Render-Schleife mit Glättung ============ */
 let last = performance.now();
 function frame(now){
   const dt = Math.min(0.1, (now - last)/1000); last = now;
   const k = 1 - Math.exp(-dt*8);
   for (const key of ["speed","soc","power","batTemp"]) if (metrics[key] != null) shown[key] += (metrics[key] - shown[key]) * k;
-  updSpeed(shown.speed, metrics.speed != null);
-  updPow(shown.power, metrics.power != null);
-  updSoc(shown.soc, metrics.soc != null);
-  $("miT").textContent = fmt(metrics.batTemp, 0);
-  $("miV").textContent = fmt(metrics.voltage, 0);
-  $("miA").textContent = fmt(metrics.current, 0);
-  $("miO").textContent = metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE");
   if (view === "digital") renderDigital(); else if (view === "temp") renderTemp();
   requestAnimationFrame(frame);
 }
@@ -504,13 +419,13 @@ function renderTemp(){
 }
 
 /* ============ Ansicht ============ */
-const VIEWS = ["digital","temp","tacho"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen", tacho:"Tacho" };
+const VIEWS = ["digital","temp"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen" };
 let view = "digital";
 try{ view = localStorage.getItem("id7view") || "digital"; }catch(e){}
 function setView(v){
   view = v; try{ localStorage.setItem("id7view", v); }catch(e){}
   if (!VIEWS.includes(v)) v = view = "digital";
-  $("digi").hidden = v !== "digital"; $("temp").hidden = v !== "temp"; $("tacho").hidden = v !== "tacho";
+  $("digi").hidden = v !== "digital"; $("temp").hidden = v !== "temp";
   $("bView").textContent = VIEW_NAME[VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]];
 }
 $("bView").onclick = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
@@ -518,14 +433,14 @@ setView(view);
 
 /* ============ Digitale Ansicht ============ */
 const TILES = [
-  ["cons", "Verbrauch jetzt", "kWh/100"],
+  ["cons", "Verbrauch", "kWh/100"],
   ["avg",  "Ø Verbrauch",     "kWh/100"],
   ["dist", "Strecke",         "km"],
   ["time", "Fahrzeit",        ""],
   ["cost", "Kosten Fahrt",    "€"],
   ["c100", "Kosten/100 km",   "€"],
   ["temp", "Akku",            "°C"],
-  ["odo",  "Kilometerstand",  "km"],
+  ["odo",  "km-Stand",  "km"],
   ["chg",  "Laden möglich", "kW"]
 ];
 $("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
