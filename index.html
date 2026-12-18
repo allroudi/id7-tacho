@@ -302,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v41</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v42</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -322,7 +322,7 @@
   </div>
   <details id="scanBox" style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">Wert suchen (z. B. Reichweite)</summary>
     <p style="margin-top:6px">Fragt nur lesend einen Bereich von Datenkennungen ab und meldet, wo die gesuchte Zahl vorkommt. Nur im Stand mit Verbindung, dauert einige Minuten, die Anzeige pausiert dabei.</p>
-    <label for="scTarget">Gesuchter Wert (so wie im Auto angezeigt, z. B. 189)</label>
+    <label for="scTarget">Gesuchte Werte (wie im Auto angezeigt, mehrere mit Komma, z. B. 57, 101)</label>
     <input id="scTarget" value="189" inputmode="decimal" autocomplete="off">
     <label for="scEcu">Steuergerät</label>
     <select id="scEcu"><option value="e710">0x710 Bordnetz/Energie</option><option value="bms">0x7B Batterie (BMS)</option><option value="kombi">0x76 Fahrzeug/Kombi</option><option value="drive">0x7C Antrieb</option><option value="hvac">0x746 Klima</option></select>
@@ -343,7 +343,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v41</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v42</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -1287,26 +1287,31 @@ $("bCopyLog").onclick = async () => { try{ await navigator.clipboard.writeText(l
 let scanJob = false, scanStop = false, scanBusy = false;
 async function runScan(){
   scanBusy = true; scanStop = false;
-  const T = parseNum($("scTarget").value), grp = $("scEcu").value;
+  const Ts = String($("scTarget").value).split(/[\s,;\/]+/).map(parseNum).filter(v => v > 0).slice(0, 4), grp = $("scEcu").value;
   const from = parseInt($("scFrom").value, 16), to = parseInt($("scTo").value, 16);
   const res = [];
   const show = (m) => { $("scMsg").textContent = m; };
   try{
-    if (!(T > 0) || !(from >= 0 && to >= from && to <= 0xFFFF && to - from <= 1024)){ show("Eingabe prüfen: Wert > 0, hex-Bereich höchstens 1024 Kennungen."); return; }
+    if (!Ts.length || !(from >= 0 && to >= from && to <= 0xFFFF && to - from <= 1024)){ show("Eingabe prüfen: Wert > 0 (bis zu 4, mit Komma getrennt), hex-Bereich höchstens 1024 Kennungen."); return; }
     for (const c of GROUPS[grp]) await send(c, 3000);
     await send("ATST40", 3000);
-    log("Suchlauf " + grp + " " + hx(from, 4) + "–" + hx(to, 4) + " nach " + T);
+    log("Suchlauf " + grp + " " + hx(from, 4) + "–" + hx(to, 4) + " nach " + Ts.join(", "));
     let hits = 0;
+    const F = [1, 0.1, 0.5, 0.25, 0.01, 2, 0.001, 0.002, 0.2, 0.05, 0.025, 0.04, 0.125, 4];
     for (let d = from; d <= to && polling && !scanStop; d++){
       const did = hx(d, 4); show("Suche " + did + " (" + (d - from + 1) + "/" + (to - from + 1) + "), Treffer: " + res.length + ", Antworten: " + hits);
       let raw; try{ raw = await send("22" + did, 2500); }catch(e){ if (!transport) break; continue; }
       const b = parseResp(raw, "62" + did);
       if (!b || !b.length) continue;
       hits++; log("DID " + did + " → " + b.map(x => hx(x)).join(" "));
-      const m = [];
-      const chk = (v, how) => { for (const f of [1, 0.1, 0.5, 0.25, 0.01, 2]) if (Math.abs(v * f - T) <= 1.01) m.push(how + (f !== 1 ? " ×" + f : "") + " = " + v); };
-      for (let i = 0; i < b.length; i++){ chk(b[i], "Byte " + i); if (i + 1 < b.length){ chk(b[i]*256 + b[i+1], "16 Bit ab " + i); const w = (b[i]*256 + b[i+1]) << 16 >> 16; if (w < 0) chk(w, "16 Bit vorz. ab " + i); } }
-      if (m.length){ res.push(did + ": " + m.join("; ") + "   [Rohdaten " + b.map(x => hx(x)).join(" ") + "]"); $("scRes").textContent = res.join("\n"); }
+      const m = [], got = new Set();
+      const chk = (v, how) => { Ts.forEach((T, ti) => { for (const f of F) if (Math.abs(v * f - T) <= (T >= 50 ? 1.01 : 0.51) && v !== 0){ m.push(T + ": " + how + (f !== 1 ? " ×" + f : "") + " = " + v); got.add(ti); break; } }); };
+      for (let i = 0; i < b.length; i++){
+        chk(b[i], "Byte " + i);
+        if (i + 1 < b.length){ chk(b[i]*256 + b[i+1], "16 Bit ab " + i); const w = (b[i]*256 + b[i+1]) << 16 >> 16; if (w < 0) chk(w, "16 Bit vorz. ab " + i); }
+        if (i + 3 < b.length) chk(((b[i]*256 + b[i+1])*256 + b[i+2])*256 + b[i+3], "32 Bit ab " + i);
+      }
+      if (m.length){ res.push({ n:got.size, t:did + ": " + m.join("; ") + "   [Rohdaten " + b.map(x => hx(x)).join(" ") + "]" }); res.sort((p, q) => q.n - p.n); $("scRes").textContent = res.map(r => (r.n > 1 ? "★ " : "") + r.t).join("\n"); }
     }
     show((scanStop ? "Abgebrochen. " : "Fertig. ") + hits + " Kennungen haben geantwortet, " + res.length + " mit Treffer. Details im Protokoll (Knopf „Protokoll kopieren“).");
     if (!res.length) $("scRes").textContent = "Kein Treffer in diesem Bereich.";
