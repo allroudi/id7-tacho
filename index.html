@@ -137,6 +137,27 @@
     .batt{height:24px;margin-top:10px}
   }
 
+  /* ---------- Seite Fehlerspeicher ---------- */
+  #dtc{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:12px;padding:6px 18px 16px;align-content:start}
+  #dtc .sc{gap:10px;padding:12px 14px}
+  #dtc h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:700}
+  #dVerdict{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;min-height:28px}
+  #dDot{width:12px;height:12px;border-radius:50%;flex:0 0 auto;background:var(--dim)}
+  #dGo{align-self:flex-start;height:44px;font-size:15px;padding:0 18px}
+  #dGo:disabled{opacity:.5}
+  #dMsg{font-size:14px;color:var(--ink);min-height:18px}
+  #dNote{font-size:12px;color:var(--dim);line-height:1.4}
+  .ecu{background:var(--track);border-radius:14px;box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);padding:8px 12px;margin-bottom:8px}
+  .ecu .eh{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:700}
+  .ecu .eh small{font-weight:600;color:var(--dim)}
+  .ecu .es{font-size:13px;color:var(--dim);margin-top:2px}
+  .dtc{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-top:6px;font-variant-numeric:tabular-nums}
+  .dtc b{font-size:20px;font-family:var(--num)}
+  .dtc em{font-style:normal;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--mid);color:#3a2c00}
+  .dtc em.act{background:var(--bad);color:#fff}
+  .dtc small{font-size:12px;color:var(--dim)}
+  @media (max-aspect-ratio: 1/1){ #dtc{grid-template-columns:minmax(0,1fr);padding:0 16px 12px} }
+
   /* ---------- Seite Zellen ---------- */
   #cells{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:12px;padding:6px 18px 16px;align-content:start}
   #cells .sc{gap:8px;padding:12px 14px}
@@ -253,6 +274,15 @@
 </main>
 
 <main id="temp" hidden></main>
+<main id="dtc" hidden>
+  <section class="sc" id="dSum">
+    <div id="dVerdict"><i id="dDot"></i><span id="dVtxt">Noch nicht ausgelesen</span></div>
+    <button id="dGo" class="primary">Fehlerspeicher auslesen</button>
+    <div id="dMsg"></div>
+    <div id="dNote">Es wird nur gelesen. Nichts wird gelöscht oder verändert. Auslesen geht nur im Stand, die Messwerte pausieren dabei etwa 10 bis 20 Sekunden.</div>
+  </section>
+  <section class="sc" id="dList"><h3>Steuergeräte</h3><div id="dEcus"></div></section>
+</main>
 <main id="cells" hidden>
   <section class="sc" id="cSum">
     <div id="cVerdict"><i id="cDot"></i><span id="cVtxt">–</span></div>
@@ -265,7 +295,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v31</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v32</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -294,7 +324,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v31</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v32</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -355,7 +385,7 @@ function frame(now){
   const dt = Math.min(0.1, (now - last)/1000); last = now;
   const k = 1 - Math.exp(-dt*8);
   for (const key of ["speed","soc","power","batTemp"]) if (metrics[key] != null) shown[key] += (metrics[key] - shown[key]) * k;
-  if (view === "digital" || view === "big") renderDigital(); else if (view === "temp") renderTemp(); else if (view === "cells") renderCells();
+  if (view === "digital" || view === "big") renderDigital(); else if (view === "temp") renderTemp(); else if (view === "cells") renderCells(); else if (view === "dtc") renderDtc();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -620,14 +650,106 @@ function renderCells(){
   });
 }
 
+/* ============ Seite Fehler: Fehlerspeicher lesen (nur Lesen, UDS-Dienst 19 02) ============ */
+const dtcMeb = a => ["ATSP7","ATCP17","ATSHFC00"+a,"ATFCSH17FC00"+a,"ATCRA17FE00"+a,"ATFCSD300000","ATFCSM1"];
+const dtc11 = (h, rx) => ["ATSP6","ATSH"+h,"ATFCSH"+h,"ATCRA"+rx,"ATFCSD300000","ATFCSM1"];
+const DTC_ECUS = [
+  { addr:"7B",  name:"Batterie (BMS)",                 init:dtcMeb("7B") },
+  { addr:"7C",  name:"Elektrischer Antrieb",           init:dtcMeb("7C") },
+  { addr:"76",  name:"Fahrzeug / Kombi (0x76)",        init:dtcMeb("76") },
+  { addr:"B9",  name:"DC/DC-Wandler",                  init:dtcMeb("B9") },
+  { addr:"710", name:"Bordnetz / Energie (0x710)",     init:dtc11("710","77A") },
+  { addr:"744", name:"Ladegerät (OBC)",                init:dtc11("744","7AE") },
+  { addr:"746", name:"Klimaanlage",                    init:dtc11("746","7B0") },
+  { addr:"70E", name:"Komfort / Front (0x70E)",        init:dtc11("70E","778") },
+  { addr:"767", name:"Notruf / eCall",                 init:dtc11("767","7D1") }
+];
+let dtcJob = false, dtcBusy = false, dtcMsg = "", dtcRes = null;
+try{ const d = JSON.parse(localStorage.getItem("id7dtc") || "null"); if (d && Array.isArray(d.list) && Number.isFinite(d.ts)) dtcRes = d; }catch(e){}
+const hx = (n, w = 2) => n.toString(16).toUpperCase().padStart(w, "0");
+function decodeDtc(b0, b1, b2){
+  const sae = "PCBU"[b0 >> 6] + ((b0 >> 4) & 3) + hx(b0 & 15, 1) + hx(b1);
+  return { code: sae + "-" + hx(b2), hex: "0x" + hx(b0) + hx(b1) + hx(b2) };
+}
+function dtcState(st){
+  if (st & 0x01) return { t:"aktiv", act:true };
+  if (st & 0x08) return { t:"gespeichert", act:false };
+  if (st & 0x04) return { t:"vorgemerkt", act:false };
+  return { t:"Status 0x" + hx(st), act:false };
+}
+function parseDtcReply(raw){
+  const txt = raw.toUpperCase();
+  const b = parseResp(raw, "5902");
+  if (b && b.length >= 1){
+    const items = [];
+    for (let i = 1; i + 3 < b.length; i += 4) items.push({ ...decodeDtc(b[i], b[i+1], b[i+2]), ...dtcState(b[i+3]) });
+    return { state:"ok", items };
+  }
+  if (txt.replace(/[^0-9A-F]/g, "").includes("7F19")) return { state:"nr" };
+  return { state:"none" };
+}
+async function dtcScan(){
+  dtcBusy = true; const list = [];
+  try{
+    for (const e of DTC_ECUS){
+      if (!polling) break;
+      dtcMsg = "Frage " + e.name + " …";
+      try{
+        for (const c of e.init) await send(c, 3000);
+        const raw = await send("1902FF", 5000);
+        list.push({ addr:e.addr, name:e.name, ...parseDtcReply(raw) });
+      }catch(err){ if (!transport) break; list.push({ addr:e.addr, name:e.name, state:"none" }); }
+    }
+    if (list.length){ dtcRes = { ts:Date.now(), list }; try{ localStorage.setItem("id7dtc", JSON.stringify(dtcRes)); }catch(e){} }
+    dtcMsg = list.length ? "Fertig." : "Abgebrochen.";
+  } finally { dtcBusy = false; dtcKey = ""; }
+}
+function demoDtc(){
+  dtcBusy = true; dtcMsg = "Demo: Fehlerspeicher wird gelesen …";
+  setTimeout(() => {
+    dtcRes = { ts:Date.now(), demo:true, list:DTC_ECUS.map(e => e.addr === "746" ? { addr:e.addr, name:e.name, state:"ok", items:[{ code:"B1234-17", hex:"0x923417", t:"gespeichert", act:false }] }
+      : e.addr === "767" ? { addr:e.addr, name:e.name, state:"none" } : { addr:e.addr, name:e.name, state:"ok", items:[] }) };
+    dtcBusy = false; dtcMsg = "Fertig (Demo-Daten)."; dtcKey = "";
+  }, 1200);
+}
+$("dGo").onclick = () => {
+  if (dtcBusy) return;
+  if (demoTimer != null){ demoDtc(); return; }
+  if (!(transport && polling)){ dtcMsg = "Erst mit dem Adapter verbinden."; dtcKey = ""; return; }
+  if (isFresh("speed") && metrics.speed > 5){ dtcMsg = "Nur im Stand möglich."; dtcKey = ""; return; }
+  dtcJob = true; dtcBusy = true; dtcMsg = "Starte …"; dtcKey = "";
+};
+let dtcKey = "";
+function renderDtc(){
+  const k = [dtcBusy, dtcMsg, dtcRes && dtcRes.ts, demoTimer != null || (transport && polling)].join("|");
+  if (k === dtcKey) return; dtcKey = k;
+  $("dGo").disabled = dtcBusy;
+  setT("dMsg", dtcMsg);
+  const r = dtcRes;
+  if (!r){ setT("dVtxt", "Noch nicht ausgelesen"); setS($("dDot"), "background-color", "var(--dim)"); $("dEcus").textContent = ""; return; }
+  const all = r.list.flatMap(e => e.state === "ok" ? e.items : []), act = all.filter(x => x.act).length;
+  const answered = r.list.filter(e => e.state === "ok").length;
+  setT("dVtxt", all.length === 0 ? "Keine Fehler gefunden" : all.length + (all.length > 1 ? " Einträge" : " Eintrag") + (act ? ", davon " + act + " aktiv" : ""));
+  setS($("dDot"), "background-color", all.length === 0 ? "var(--ok)" : act ? "var(--bad)" : "var(--mid)");
+  const when = new Date(r.ts).toLocaleString("de-DE", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" });
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+  $("dEcus").innerHTML = '<div class="es" style="margin-bottom:8px">Stand: ' + when + (r.demo ? " (Demo)" : "") + " · " + answered + " von " + r.list.length + " Steuergeräten haben geantwortet</div>" +
+    r.list.map(e => {
+      const st = e.state === "ok" ? (e.items.length ? "" : "keine Fehler") : e.state === "nr" ? "Abfrage nicht unterstützt" : "keine Antwort";
+      return '<div class="ecu"><div class="eh"><span>' + esc(e.name) + "</span><small>0x" + esc(e.addr) + "</small></div>" +
+        (st ? '<div class="es">' + st + "</div>" : "") +
+        (e.state === "ok" ? e.items.map(x => '<div class="dtc"><b>' + esc(x.code) + "</b><em" + (x.act ? ' class="act"' : "") + ">" + esc(x.t) + "</em><small>" + esc(x.hex) + "</small></div>").join("") : "") + "</div>";
+    }).join("");
+}
+
 /* ============ Ansicht ============ */
-const VIEWS = ["digital","temp","cells"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen", cells:"Zellen" };
+const VIEWS = ["digital","temp","cells","dtc"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen", cells:"Zellen", dtc:"Fehler" };
 let view = "digital";
 try{ view = localStorage.getItem("id7view2") || "digital"; }catch(e){}
 function setView(v){
   view = v; try{ localStorage.setItem("id7view2", v); }catch(e){}
   if (!VIEWS.includes(v)) v = view = "digital";
-  $("digi").hidden = v !== "digital" && v !== "big"; $("digi").classList.toggle("big", v === "big"); $("temp").hidden = v !== "temp"; $("cells").hidden = v !== "cells";
+  $("digi").hidden = v !== "digital" && v !== "big"; $("digi").classList.toggle("big", v === "big"); $("temp").hidden = v !== "temp"; $("cells").hidden = v !== "cells"; $("dtc").hidden = v !== "dtc";
   $("bView").textContent = VIEW_NAME[VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]];
 }
 $("bView").onclick = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
@@ -859,7 +981,7 @@ function demoCells(){
 let transport = null;
 function stopAll(){
   clearInterval(demoTimer); demoTimer = null;
-  polling = false;
+  polling = false; dtcJob = false; dtcBusy = false;
   cellRes = null; cellState.next = 0; cellState.buf = []; cellState.limit = CELL_MAX; cellState.bad = 0; cellKey = "";
   if (transport){ try{ transport.close(); }catch(e){} transport = null; }
   for (const k in metrics) metrics[k] = null;
@@ -1021,6 +1143,7 @@ async function initAndPoll(){
   while (polling){
     cycle++;
     let got = 0;
+    if (dtcJob){ dtcJob = false; await dtcScan(); curGroup = ""; }
     for (const p of pids){
       if (!polling) break;
       if (cycle % (p.every||1) !== 0 && cycle > 1) continue;
