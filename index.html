@@ -513,10 +513,10 @@ function tempInfo(){          // {text, min, max} oder null
   let a = metrics.tMin, b = metrics.tMax;
   if (tempOk(a) && tempOk(b)){
     if (a > b) [a, b] = [b, a];
-    const ra = Math.round(a), rb = Math.round(b);
-    return { text: ra === rb ? String(ra) : ra + "–" + rb };
+    const ra = Math.round(a), rb = Math.round(b), sg = x => x < 0 ? "−" + Math.abs(x) : String(x);
+    return { text: ra === rb ? sg(ra) : ra < 0 ? sg(ra) + " bis " + sg(rb) : ra + "–" + rb };
   }
-  if (tempOk(metrics.batTemp)) return { text: String(Math.round(metrics.batTemp)) };
+  if (tempOk(metrics.batTemp)){ const r = Math.round(metrics.batTemp); return { text: r < 0 ? "−" + Math.abs(r) : String(r) }; }
   return null;
 }
 function energyInfo(){        // {kwh, approx} oder null
@@ -795,13 +795,14 @@ const STD_PIDS = [
   {key:"soc",     header:null, cmd:"22028C", formula:"Math.max(0,Math.min(100,A*20.4/46-6.4))", every:8},
   {key:"batTemp", header:null, cmd:"222A0B", formula:"A/2-40",                                every:8},
   // Min/Max-Zelltemperatur (BMS, OBDb ID4_HVBAT_T_MAX/T_MIN): 16 Bit mit Vorzeichen, /64 °C
-  {key:"tMax",    header:null, cmd:"221E0E", formula:"((A*256+B)<<16>>16)/64",                every:8},
-  {key:"tMin",    header:null, cmd:"221E0F", formula:"((A*256+B)<<16>>16)/64",                every:8},
+  // opt:true = am ID.7 noch nicht bestätigt → bei NO DATA wachsende Pause (bremst Speed nicht dauerhaft aus)
+  {key:"tMax",    header:null, cmd:"221E0E", formula:"((A*256+B)<<16>>16)/64",                every:8, opt:true},
+  {key:"tMin",    header:null, cmd:"221E0F", formula:"((A*256+B)<<16>>16)/64",                every:8, opt:true},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
   {key:"range",   group:"e710",  cmd:"222AB6", formula:"N>=3 ? B*256+C : A*256+B",              every:60},
   // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
-  {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60},
-  {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300},
+  {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
+  {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300, opt:true},
   // Kilometerstand (Kombiinstrument 0x17FC0076), 24 Bit
   {key:"odo",     group:"kombi", cmd:"22295A", formula:"A*65536+B*256+C",                       every:300}
 ];
@@ -848,19 +849,25 @@ async function initAndPoll(){
         if ((p.seen = (p.seen||0) + 1) <= 3 || p.seen % 200 === 0) log(p.cmd + " → " + raw.replace(/[\r\n]+/g," ").trim());
         const mode = (parseInt(p.cmd.slice(0,2),16) + 0x40).toString(16).toUpperCase().padStart(2,"0");
         const b = parseResp(raw, mode + p.cmd.slice(2));
-        if (!b){ if (++p.fails >= 2){ p.skip = (p.every||1) > 1 ? 2 : 15; p.fails = 0; } continue; }
-        p.fails = 0; got++;
+        if (!b){
+          if (p.opt){ p.bo = Math.min(Math.max(1, Math.round(256 / (p.every||1))), (p.bo||1) * 2); p.skip = p.bo; }
+          else if (++p.fails >= 2){ p.skip = (p.every||1) > 1 ? 2 : 15; p.fails = 0; }
+          continue;
+        }
+        p.fails = 0; p.bo = 0; got++;
         let fn = fns.get(p); if (!fn){ fn = new Function("A","B","C","D","E","F","N", "return (" + p.formula + ");"); fns.set(p, fn); }
         const v = fn(b[0],b[1],b[2],b[3],b[4],b[5],b.length);
         if (Number.isFinite(v)){ metrics[p.key] = v; mts[p.key] = Date.now(); derive(); }
       }catch(e){ log("Fehler: " + e.message); if (!transport) return; p.fails++; }
     }
+    if (!polling) break;      // Adapter getrennt: Meldung „Adapter getrennt“ nicht überschreiben
     if (got) setStatus("Verbunden: " + transport.name + " ✓", "on");
     else { setStatus("Verbunden – Auto antwortet nicht (Zündung/Ready?)", "on"); await new Promise(r => setTimeout(r, 1000)); }
   }
 }
 function derive(){
-  if (metrics.voltage != null && metrics.current != null){ metrics.power = metrics.voltage * metrics.current / 1000; mts.power = Date.now(); }
+  // Leistung gilt nur so lange als frisch wie der ältere ihrer beiden Messwerte
+  if (metrics.voltage != null && metrics.current != null){ metrics.power = metrics.voltage * metrics.current / 1000; mts.power = Math.min(mts.voltage ?? 0, mts.current ?? 0); }
 }
 
 async function connect(kind){
