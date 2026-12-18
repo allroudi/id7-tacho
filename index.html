@@ -44,6 +44,38 @@
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   code{background:#080b10;padding:1px 5px;border-radius:5px;font-size:12px}
   #log{font:11px ui-monospace,Menlo,monospace;color:#7d8da3;max-height:120px;overflow:auto;white-space:pre-wrap;margin-top:8px;-webkit-user-select:text;user-select:text}
+
+  [hidden]{display:none!important}
+  #digi{flex:1;min-height:0;display:grid;gap:10px;padding:10px;overflow:auto;
+    grid-template-columns:1.15fr 1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr) auto;
+    grid-template-areas:"speed power" "speed soc" "tiles tiles"}
+  .dc{background:radial-gradient(120% 120% at 50% 0%,#121a26 0%,var(--panel) 60%);border:1px solid var(--line);border-radius:20px;padding:6px 16px;display:flex;flex-direction:column;justify-content:center;min-height:0;min-width:0;position:relative;overflow:hidden}
+  .dc .lbl{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);font-weight:600}
+  .dc .val{font-weight:800;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.02em}
+  .dc .val small{font-size:.28em;font-weight:600;color:var(--dim);margin-left:.25em;letter-spacing:.02em}
+  #dSpeedC{grid-area:speed;align-items:flex-start}
+  #dSpeedC .val{font-size:clamp(70px,min(24vw,38vh),240px);white-space:nowrap}
+  #dPowC{grid-area:power} #dSocC{grid-area:soc}
+  #dPowC .val,#dSocC .val{font-size:clamp(34px,min(8vw,11vh),96px)}
+  .row2{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+  .bar{position:relative;height:clamp(10px,2vh,18px);background:#1a2230;border-radius:99px;margin-top:6px;overflow:hidden}
+  .bar i{position:absolute;top:0;bottom:0;border-radius:99px;transition:background .3s}
+  .bar .zero{position:absolute;top:-2px;bottom:-2px;width:2px;background:#566379;left:26.67%}
+  #dTiles{grid-area:tiles;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+  .tile{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:6px 12px;min-width:0}
+  @media (max-height:450px){ .tile .val{font-size:22px} #digi{gap:8px;padding:8px} #dTiles{gap:8px} }
+  .tile .lbl{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:600;white-space:nowrap}
+  .tile .val{font-size:clamp(20px,4.2vh,32px);font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px;white-space:nowrap}
+  .tile .val small{font-size:.5em;font-weight:600;color:var(--dim);margin-left:.25em}
+  .tile.btn{display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--dim);font-weight:600;font-size:13px}
+  @media (max-aspect-ratio:1/1){
+    #digi{grid-template-columns:1fr;grid-template-rows:auto auto auto auto;grid-template-areas:"speed" "power" "soc" "tiles"}
+    #dSpeedC{align-items:center;text-align:center;padding:14px}
+    #dSpeedC .val{font-size:clamp(100px,34vw,200px)}
+    #dPowC .val,#dSocC .val{font-size:clamp(48px,13vw,84px)}
+    #dTiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .tile .val{font-size:clamp(24px,7vw,34px)}
+  }
 </style>
 </head>
 <body>
@@ -51,10 +83,11 @@
   <div class="dot" id="dot"></div>
   <div id="status">Nicht verbunden</div>
   <button id="bConnect" class="primary">Verbinden</button>
+  <button id="bView" title="Ansicht wechseln">Tacho</button>
   <button id="bFull" title="Vollbild">⛶</button>
 </header>
 
-<main>
+<main id="tacho" hidden>
   <section class="card" id="cPow"><svg id="gPow" viewBox="0 0 300 300"></svg></section>
   <section class="card" id="cSpeed"><svg id="gSpeed" viewBox="0 0 400 400"></svg></section>
   <section class="side" id="cSoc" style="grid-area:soc">
@@ -63,8 +96,26 @@
   </section>
 </main>
 
+<main id="digi">
+  <section class="dc" id="dSpeedC">
+    <div class="lbl">Geschwindigkeit</div>
+    <div class="val" style="margin-top:6px"><span id="dSpeed">–</span><small>km/h</small></div>
+  </section>
+  <section class="dc" id="dPowC">
+    <div class="row2"><div class="lbl">Leistung</div><div class="lbl" id="dPowState">–</div></div>
+    <div class="val" style="margin-top:6px"><span id="dPow">–</span><small>kW</small></div>
+    <div class="bar"><i id="dPowBar"></i><span class="zero"></span></div>
+  </section>
+  <section class="dc" id="dSocC">
+    <div class="row2"><div class="lbl">Ladestand</div><div class="lbl" id="dRange">Reichweite – km</div></div>
+    <div class="val" style="margin-top:6px"><span id="dSoc">–</span><small>%</small></div>
+    <div class="bar"><i id="dSocBar" style="left:0"></i></div>
+  </section>
+  <section id="dTiles"></section>
+</main>
+
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v9</small></h2>
+  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v11</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:#ff8a98;font-weight:600;margin-top:8px"></p>
@@ -80,6 +131,7 @@
   <p style="margin-top:6px">Felder: <code>key</code> (speed, soc, power, batTemp, voltage, current, range), <code>header</code> (z. B. 7E5), <code>cmd</code> (z. B. 22028C), <code>formula</code> (JS mit A, B, C, D = Antwortbytes).</p>
   <div class="row">
     <button id="bSavePid">PIDs speichern</button>
+    <button id="tReset">Fahrtdaten zurücksetzen</button>
     <button id="bClose">Schließen</button>
   </div>
   <div id="log"></div>
@@ -190,9 +242,79 @@ function frame(now){
   $("miA").textContent = fmt(metrics.current, 0);
   $("miR").textContent = fmt(metrics.range, 0);
   $("miO").textContent = metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE");
+  if (view === "digital") renderDigital();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+/* ============ Digitale Ansicht & Fahrtdaten ============ */
+const TILES = [
+  ["cons",  "Verbrauch jetzt", "kWh/100"],
+  ["avg",   "Ø Verbrauch",     "kWh/100"],
+  ["dist",  "Fahrstrecke",     "km"],
+  ["time",  "Fahrzeit",        ""],
+  ["temp",  "Batterie",        "°C"],
+  ["va",    "Spannung / Strom","V · A"],
+  ["odo",   "Kilometerstand",  "km"],
+  ["vmax",  "Höchstgeschw.",   "km/h"]
+];
+$("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="tile"><div class="lbl">${l}</div><div class="val"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
+
+let trip = { dist:0, kwh:0, sec:0, vmax:0 };
+try{ const t = JSON.parse(localStorage.getItem("id7trip") || "null"); if (t && typeof t.dist === "number") trip = t; }catch(e){}
+$("tReset").onclick = () => { trip = { dist:0, kwh:0, sec:0, vmax:0 }; consNow = null; saveTrip(); };
+function saveTrip(){ try{ localStorage.setItem("id7trip", JSON.stringify(trip)); }catch(e){} }
+let consNow = null, lastTick = performance.now(), saveCnt = 0;
+setInterval(() => {
+  const now = performance.now(), dt = Math.min(5, (now - lastTick)/1000); lastTick = now;
+  const v = metrics.speed;
+  if (v == null) return;
+  if (v > 0.5){ trip.sec += dt; trip.vmax = Math.max(trip.vmax, v); }
+  trip.dist += v*dt/3600;
+  if (metrics.power != null) trip.kwh += metrics.power*dt/3600;
+  if (v > 15 && metrics.power != null){ const c = metrics.power/v*100; consNow = consNow == null ? c : consNow + (c - consNow)*0.25; }
+  else if (v <= 15) consNow = null;
+  if (++saveCnt % 10 === 0) saveTrip();
+}, 1000);
+
+let view = "digital";
+try{ view = localStorage.getItem("id7view") || "digital"; }catch(e){}
+function setView(v){
+  view = v; try{ localStorage.setItem("id7view", v); }catch(e){}
+  $("digi").hidden = v !== "digital"; $("tacho").hidden = v !== "tacho";
+  $("bView").textContent = v === "digital" ? "Tacho" : "Digital";
+}
+$("bView").onclick = () => setView(view === "digital" ? "tacho" : "digital");
+setView(view);
+
+const setT = (id, txt) => { const e = $(id); if (e.textContent !== txt) e.textContent = txt; };
+function renderDigital(){
+  const sp = metrics.speed, pw = metrics.power, soc = metrics.soc;
+  setT("dSpeed", sp == null ? "–" : String(Math.round(shown.speed)));
+  setT("dPow", pw == null ? "–" : String(Math.round(shown.power)));
+  setT("dPowState", pw == null ? "–" : pw < -1 ? "Rekuperation" : pw > 1 ? "Antrieb" : "Leerlauf");
+  const bar = $("dPowBar"), min = -80, max = 220, z = (0 - min)/(max - min)*100;
+  if (pw != null){
+    const pct = Math.max(min, Math.min(max, shown.power))/(max - min)*100;
+    if (shown.power >= 0){ bar.style.left = z + "%"; bar.style.width = pct + "%"; bar.style.background = shown.power > 150 ? "#ffb020" : "#35c6ff"; }
+    else { bar.style.left = (z + pct) + "%"; bar.style.width = (-pct) + "%"; bar.style.background = "#38e08a"; }
+  } else bar.style.width = "0";
+  $("dPow").style.color = pw != null && pw < -1 ? "#38e08a" : "";
+  setT("dSoc", soc == null ? "–" : shown.soc.toFixed(0));
+  const sb = $("dSocBar"); sb.style.width = (soc == null ? 0 : Math.max(0, Math.min(100, shown.soc))) + "%";
+  sb.style.background = soc == null ? "" : shown.soc < 15 ? "#ff5468" : shown.soc < 30 ? "#ffb020" : "#38e08a";
+  setT("dRange", "Reichweite " + (metrics.range == null ? "–" : Math.round(metrics.range)) + " km");
+  const avg = trip.dist > 0.3 ? trip.kwh/trip.dist*100 : null;
+  setT("t_cons", consNow == null ? "–" : consNow.toFixed(1));
+  setT("t_avg", avg == null ? "–" : avg.toFixed(1));
+  setT("t_dist", trip.dist.toFixed(1));
+  const m = Math.floor(trip.sec/60);
+  setT("t_time", Math.floor(m/60) + ":" + String(m % 60).padStart(2,"0"));
+  setT("t_temp", metrics.batTemp == null ? "–" : metrics.batTemp.toFixed(0));
+  setT("t_va", metrics.voltage == null ? "–" : Math.round(metrics.voltage) + " · " + (metrics.current == null ? "–" : Math.round(metrics.current)));
+  setT("t_odo", metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE"));
+  setT("t_vmax", trip.vmax > 0 ? String(Math.round(trip.vmax)) : "–");
+}
 
 /* ============ Demo ============ */
 let demoTimer = null;
@@ -209,7 +331,7 @@ function startDemo(){
     soc = Math.max(5, soc - Math.max(0,power)*0.00006 + Math.max(0,-power)*0.00002);
     metrics.speed = Math.max(0, v); metrics.power = power; metrics.soc = soc;
     metrics.batTemp = 24 + t*0.02; metrics.voltage = 380 + 15*Math.sin(t/20) - power*0.04;
-    metrics.current = power*1000/metrics.voltage;
+    metrics.current = power*1000/metrics.voltage; metrics.range = soc*4.7; metrics.odo = 12345 + t/360;
   }, 100);
 }
 
