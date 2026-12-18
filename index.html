@@ -26,10 +26,10 @@
   #cPow{grid-area:pow} #cSpeed{grid-area:speed} #cSoc{grid-area:soc}
   .card svg{width:100%;height:100%;min-height:0;display:block}
   .side{display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0}
-  .mini{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;width:100%;padding:0 6px 4px}
+  .mini{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 4px;width:100%;padding:0 4px}
   .mini div{text-align:center}
-  .mini b{display:block;font-size:clamp(14px,2.4vw,22px);font-variant-numeric:tabular-nums}
-  .mini span{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
+  .mini b{display:block;font-size:clamp(14px,2.2vw,20px);font-variant-numeric:tabular-nums}
+  .mini span{font-size:10px;white-space:nowrap;color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
   @media (max-aspect-ratio:1/1){
     main{grid-template-columns:1fr 1fr;grid-template-rows:1.6fr 1fr;grid-template-areas:"speed speed" "pow soc"}
   }
@@ -64,7 +64,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v8</small></h2>
+  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v9</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:#ff8a98;font-weight:600;margin-top:8px"></p>
@@ -96,7 +96,7 @@
 "use strict";
 /* ============ Zustand ============ */
 const metrics = {            // Rohwerte (null = keine Daten)
-  speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null
+  speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, odo:null
 };
 const shown = { speed:0, soc:0, power:0, batTemp:0 };   // geglättete Anzeige
 const $ = id => document.getElementById(id);
@@ -173,7 +173,7 @@ const updSoc = makeGauge($("gSoc"), {size:300, min:0, max:100, major:20, minor:1
   colorFn: v => v < 15 ? "#ff5468" : v < 30 ? "#ffb020" : "#38e08a"});
 
 /* Mini-Anzeigen */
-$("mini").innerHTML = ["Temp °C|miT","Volt|miV","Ampere|miA"].map(s => { const [l,i] = s.split("|"); return `<div><b id="${i}">–</b><span>${l}</span></div>`; }).join("");
+$("mini").innerHTML = ["Batt °C|miT","Volt|miV","Ampere|miA","Reichw. km|miR","km-Stand|miO"].map(s => { const [l,i] = s.split("|"); return `<div><b id="${i}">–</b><span>${l}</span></div>`; }).join("");
 function fmt(v, d){ return v == null ? "–" : v.toFixed(d); }
 
 /* ============ Render-Schleife mit Glättung ============ */
@@ -188,6 +188,8 @@ function frame(now){
   $("miT").textContent = fmt(metrics.batTemp, 0);
   $("miV").textContent = fmt(metrics.voltage, 0);
   $("miA").textContent = fmt(metrics.current, 0);
+  $("miR").textContent = fmt(metrics.range, 0);
+  $("miO").textContent = metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE");
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -303,12 +305,21 @@ function parseResp(raw, prefix){
    Quelle der Signaldefinitionen: OBDb (Volkswagen ID.4), Lizenz CC BY-SA 4.0, https://github.com/OBDb
    Zusätzlich abgeglichen mit dem MEB-Profil des WiCAN-Projekts. */
 const MEB_INIT = ["ATSP7","ATCP17","ATSHFC007B","ATFCSH17FC007B","ATCRA17FE007B","ATFCSD300000","ATFCSM1","ATST96"];
+const GROUPS = {
+  bms:   MEB_INIT,
+  kombi: ["ATSP7","ATCP17","ATSHFC0076","ATFCSH17FC0076","ATCRA17FE0076","ATFCSD300000","ATFCSM1"],
+  e710:  ["ATSP6","ATSH710","ATFCSH710","ATCRA77A","ATFCSD300000","ATFCSM1"]
+};
 const STD_PIDS = [
   {key:"speed",   header:null, cmd:"22F40D", formula:"A",                                     every:1},
   {key:"current", header:null, cmd:"221E3E", formula:"1500-(A*16777216+B*65536+C*256+D)/100", every:1},
   {key:"voltage", header:null, cmd:"221E3B", formula:"(A*256+B)/4",                           every:2},
   {key:"soc",     header:null, cmd:"22028C", formula:"Math.max(0,Math.min(100,A*20.4/46-6.4))", every:8},
-  {key:"batTemp", header:null, cmd:"222A0B", formula:"A/2-40",                                every:8}
+  {key:"batTemp", header:null, cmd:"222A0B", formula:"A/2-40",                                every:8},
+  // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
+  {key:"range",   group:"e710",  cmd:"222AB6", formula:"N>=3 ? B*256+C : A*256+B",              every:60},
+  // Kilometerstand (Kombiinstrument 0x17FC0076), 24 Bit
+  {key:"odo",     group:"kombi", cmd:"22295A", formula:"A*65536+B*256+C",                       every:300}
 ];
 let customPids = [];
 try{ customPids = JSON.parse(localStorage.getItem("id7pids2") || "[]"); }catch(e){}
@@ -332,7 +343,7 @@ async function initAndPoll(){
   for (const c of MEB_INIT){ const r = await send(c, 4000); log(c + " → " + r.replace(/[\r\n]+/g," ").trim()); }
   const pids = [...STD_PIDS.map(p => ({...p})), ...customPids.map(p => ({every:1, ...p}))].map(p => ({...p, fails:0, skip:0}));
   const fns = new Map();
-  let curHeader = null, cycle = 0;
+  let curGroup = "bms", cycle = 0;
   polling = true;
   setStatus("Verbunden: " + transport.name + " – warte auf Daten …", "on");
   while (polling){
@@ -343,15 +354,20 @@ async function initAndPoll(){
       if (cycle % (p.every||1) !== 0 && cycle > 1) continue;
       if (p.skip > 0){ p.skip--; continue; }
       try{
-        if (p.header && p.header !== curHeader){ await send("ATSH" + p.header); curHeader = p.header; }
+        const grp = p.group || (p.header ? "c" + p.header : "bms");
+        if (grp !== curGroup){
+          const cmds = GROUPS[grp] || ["ATSH" + p.header];
+          for (const c of cmds) await send(c, 3000);
+          curGroup = grp;
+        }
         const raw = await send(p.cmd);
         if ((p.seen = (p.seen||0) + 1) <= 3 || p.seen % 200 === 0) log(p.cmd + " → " + raw.replace(/[\r\n]+/g," ").trim());
         const mode = (parseInt(p.cmd.slice(0,2),16) + 0x40).toString(16).toUpperCase().padStart(2,"0");
         const b = parseResp(raw, mode + p.cmd.slice(2));
-        if (!b){ if (++p.fails >= 3){ p.skip = 15; p.fails = 0; } continue; }
+        if (!b){ if (++p.fails >= 2){ p.skip = (p.every||1) > 1 ? 2 : 15; p.fails = 0; } continue; }
         p.fails = 0; got++;
-        let fn = fns.get(p); if (!fn){ fn = new Function("A","B","C","D","E","F", "return (" + p.formula + ");"); fns.set(p, fn); }
-        const v = fn(b[0],b[1],b[2],b[3],b[4],b[5]);
+        let fn = fns.get(p); if (!fn){ fn = new Function("A","B","C","D","E","F","N", "return (" + p.formula + ");"); fns.set(p, fn); }
+        const v = fn(b[0],b[1],b[2],b[3],b[4],b[5],b.length);
         if (Number.isFinite(v)){ metrics[p.key] = v; derive(); }
       }catch(e){ log("Fehler: " + e.message); if (!transport) return; p.fails++; }
     }
