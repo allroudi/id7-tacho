@@ -230,7 +230,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v28</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v29</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -259,7 +259,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v28</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v29</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -410,6 +410,43 @@ function finishTrip(){
 }
 if (trip.lastMove > 0 && Date.now() - trip.lastMove > 2*3600e3) finishTrip();   // alte Fahrt beim Start abschließen
 
+/* ============ Eco-Tempo (Tempo mit der größten Reichweite) ============
+   Verbrauch/100 km = 100 · (a·v + c·v³ + P_grund) / v   (v in km/h, Leistung in kW)
+   P_grund = Leistung im Stand (Heizung, Klima, Akkuheizung, Bordnetz) – läuft pro Stunde, nicht pro km.
+   a (Rollwiderstand) und c (Luftwiderstand) werden aus gleichmäßigen Fahrphasen gelernt, Start = Standardwerte. */
+const ECO_PRIOR = { a:0.069, c:7.9e-6, pa:1.0 }, ECO_MIN = 50, ECO_MAX = 150;
+let eco = { paux:null, pn:0, n:0, S:[0,0,0,0,0] };
+function ecoAdd(v, y, w){ const v2 = v*v; eco.S[0] += w*v2; eco.S[1] += w*v2*v2; eco.S[2] += w*v2*v2*v2; eco.S[3] += w*v*y; eco.S[4] += w*v2*v*y; }
+try{
+  const j = JSON.parse(localStorage.getItem("id7eco") || "null");
+  if (j && Array.isArray(j.S) && j.S.length === 5 && j.S.every(Number.isFinite) && Number.isFinite(j.n) && Number.isFinite(j.pn)) eco = { paux: Number.isFinite(j.paux) ? j.paux : null, pn:j.pn, n:j.n, S:j.S };
+}catch(e){}
+if (eco.S[0] === 0) for (const v of [50,100,150]) ecoAdd(v, ECO_PRIOR.a*v + ECO_PRIOR.c*v*v*v, 40);
+const ecoSpeeds = [];
+function ecoLearn(v, pw){
+  if (v < 1){ if (pw >= 0 && pw <= 15){ eco.paux = eco.paux == null ? pw : eco.paux + (pw - eco.paux)*0.02; eco.pn++; } ecoSpeeds.length = 0; return; }
+  ecoSpeeds.push(v); if (ecoSpeeds.length > 4) ecoSpeeds.shift();
+  if (ecoSpeeds.length < 4 || v < 25 || pw < 0) return;
+  if (Math.abs(v - ecoSpeeds[0]) / 3 / 3.6 > 0.25) return;           // nur gleichmäßige Fahrt (|a| < 0,25 m/s²)
+  const y = pw - (eco.paux != null ? eco.paux : ECO_PRIOR.pa);
+  if (y < -1 || y > 80) return;
+  for (let i = 0; i < 5; i++) eco.S[i] *= 0.9997;
+  ecoAdd(v, y, 1); eco.n++;
+}
+function ecoModel(){
+  const S = eco.S, det = S[0]*S[2] - S[1]*S[1];
+  let a = ECO_PRIOR.a, c = ECO_PRIOR.c;
+  if (det > 0){ const a1 = (S[3]*S[2] - S[1]*S[4]) / det, c1 = (S[0]*S[4] - S[1]*S[3]) / det; if (Number.isFinite(a1) && Number.isFinite(c1)){ a = Math.min(0.2, Math.max(0.02, a1)); c = Math.min(3e-5, Math.max(2e-6, c1)); } }
+  return { a, c, P: eco.paux != null ? Math.max(0, eco.paux) : ECO_PRIOR.pa };
+}
+const ecoC = (m, v) => 100 * (m.a*v + m.c*v*v*v + m.P) / v;
+function ecoInfo(v){
+  const m = ecoModel(); let best = ECO_MIN, bc = Infinity;
+  for (let x = ECO_MIN; x <= ECO_MAX; x++){ const c = ecoC(m, x); if (c < bc){ bc = c; best = x; } }
+  const eff = v != null && v >= 20 ? Math.min(100, Math.round(bc / ecoC(m, v) * 100)) : null;
+  return { vopt:best, eff, learned: eco.pn >= 60 && eco.n >= 300 };
+}
+
 setInterval(() => {
   const now = performance.now(), dt = Math.min(5, (now - lastTick)/1000); lastTick = now;
   const v = isFresh("speed") ? metrics.speed : null;       // Auto aus / keine Daten → nicht weiterzählen
@@ -423,9 +460,10 @@ setInterval(() => {
   }
   trip.dist += v*dt/3600;
   if (pw != null) trip.kwh += pw*dt/3600;
+  if (pw != null && demoTimer == null) ecoLearn(v, pw);
   if (v > 15 && pw != null){ const c = pw/v*100; consNow = consNow == null ? c : consNow + (c - consNow)*0.25; }
   else if (v <= 15) consNow = null;
-  if (++saveCnt % 10 === 0) saveTrip();
+  if (++saveCnt % 10 === 0){ saveTrip(); if (demoTimer == null) try{ localStorage.setItem("id7eco", JSON.stringify(eco)); }catch(e){} }
 }, 1000);
 
 /* ============ Seite Temperaturen ============ */
@@ -470,6 +508,7 @@ const TILES = [
   ["cost", "Kosten Fahrt",    "€"],
   ["c100", "Kosten/100 km",   "€"],
   ["temp", "Akku",            "°C"],
+  ["eco",  "Eco-Tempo", "km/h"],
   ["chg",  "Ladeleistung", "kW"]
 ];
 $("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"||k==="temp"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
@@ -542,6 +581,8 @@ function updateHero(ctx){
 }
 
 const TIER_COL = ["var(--ok)", "var(--mid)", "var(--bad)"];
+let $ecoLb = null;
+const setT2 = (e, t) => { if (e.textContent !== t) e.textContent = t; };
 function renderDigital(){
   const spOk = isFresh("speed"), pwOk = spOk && isFresh("power");
   const sp = spOk ? metrics.speed : null, pw = pwOk ? metrics.power : null, soc = metrics.soc;
@@ -589,6 +630,11 @@ function renderDigital(){
   setT("t_cost", nf(tripCost(trip), 2));
   setT("t_c100", trip.dist >= 1 && avg != null && avg > 0 ? nf(avg * lossF() * priceEur(), 2) : "–");
   setT("t_temp", ti ? ti.text : "–");
+  const ei = spOk ? ecoInfo(sp) : null;
+  setT("t_eco", ei ? String(ei.vopt) : "–");
+  if (!$ecoLb) $ecoLb = document.querySelector("#tile_eco .lb");
+  setT2($ecoLb, "Eco-Tempo" + (ei && ei.eff != null ? " · " + ei.eff + " %" : ""));
+  setC($("tile_eco"), "old", ei != null && !ei.learned);
   setT("t_chg", metrics.chgPow != null && metrics.chgPow >= 0 && metrics.chgPow <= 400 ? String(Math.round(metrics.chgPow)) : "–");
   setC($dBatt.tile_temp, "old", ti != null && !isFresh(metrics.tMin != null ? "tMin" : "batTemp", 120000));
 }
