@@ -225,7 +225,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v23</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v24</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -254,7 +254,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v23</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v24</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -444,9 +444,9 @@ function renderTemp(){
 }
 
 /* ============ Ansicht ============ */
-const VIEWS = ["digital","big","temp"], VIEW_NAME = { digital:"Digital", big:"Groß", temp:"Temperaturen" };
-let view = "big";
-try{ view = localStorage.getItem("id7view2") || "big"; }catch(e){}
+const VIEWS = ["digital","temp"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen" };
+let view = "digital";
+try{ view = localStorage.getItem("id7view2") || "digital"; }catch(e){}
 function setView(v){
   view = v; try{ localStorage.setItem("id7view2", v); }catch(e){}
   if (!VIEWS.includes(v)) v = view = "digital";
