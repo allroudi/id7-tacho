@@ -187,7 +187,7 @@
         <div><div class="lb">Akku</div><div class="num" id="dSocW"><span id="dSoc">–</span><span class="unit">%</span></div></div>
         <div hidden><div class="lb" style="text-align:right">Reichweite</div><div class="num" id="dRangeW"><span id="dRange">–</span><span class="unit">km</span></div></div>
       </div>
-      <div class="batt" id="dBatt"><i class="fill" id="dFill"></i><b class="lim" id="dLim" data-l="80"></b></div>
+      <div class="batt" id="dBatt"><i class="fill" id="dFill"></i><b class="lim" id="dLim" data-l="80" hidden></b></div>
       <div id="dFoot">–</div>
     </section>
   </div>
@@ -195,7 +195,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v14</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v15</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -224,25 +224,25 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v14</small></h2>
-  <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und fließen in Energie, Kosten und Ladelimit-Strich ein.</p>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v15</small></h2>
+  <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
       <label for="cCap">Nutzbare Kapazität (kWh)</label>
       <input id="cCap" class="n" inputmode="decimal" autocomplete="off">
       <div class="hint" id="cCapHint"></div>
     </div>
-    <div>
+    <div hidden>
       <label for="cLimit">Ladelimit (%)</label>
       <input id="cLimit" class="n" inputmode="decimal" autocomplete="off">
       <div class="hint">Strich im Akku-Balken</div>
     </div>
-    <div>
+    <div hidden>
       <label for="cPrice">Strompreis zuhause (ct/kWh)</label>
       <input id="cPrice" class="n" inputmode="decimal" autocomplete="off">
       <div class="hint" id="cPriceHint"></div>
     </div>
-    <div>
+    <div hidden>
       <label for="cLoss">Ladeverluste (%)</label>
       <input id="cLoss" class="n" inputmode="decimal" autocomplete="off">
       <div class="hint">wird auf die Kosten aufgeschlagen</div>
@@ -590,7 +590,7 @@ function renderDigital(){
   setS($dBatt.dFill, "background-color", TIER_COL[tier]);
   setS($dBatt.dLim, "--l", String(cfg.limit));
   if ($dBatt.dLim.dataset.l !== String(cfg.limit)) $dBatt.dLim.dataset.l = String(cfg.limit);
-  const noLim = cfg.limit >= 100; if ($dBatt.dLim.hidden !== noLim) $dBatt.dLim.hidden = noLim;
+  const noLim = true; if ($dBatt.dLim.hidden !== noLim) $dBatt.dLim.hidden = noLim;
   const en = energyInfo(), ti = tempInfo(), parts = [];
   if (en) parts.push((en.approx ? "≈ " : "") + nf(en.kwh, 1) + " kWh im Akku");
   if (ti) parts.push(ti.text + " °C");
