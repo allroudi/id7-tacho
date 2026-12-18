@@ -64,7 +64,8 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung</h2>
+  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v3</small></h2>
+  <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:#ff8a98;font-weight:600;margin-top:8px"></p>
   <div class="row">
@@ -368,7 +369,7 @@ async function connect(kind){
     $("dlg").close(); log("Starte Initialisierung");
     await initAndPoll();
   }catch(e){
-    log("✗ " + e.name + ": " + e.message); setStatus(e.message, ""); $("err").textContent = "Fehler: " + e.message; if (!$("dlg").open) $("dlg").showModal();
+    log("✗ " + e.name + ": " + e.message); setStatus(e.message, ""); $("err").style.color = "#ff8a98"; $("err").textContent = "Fehler: " + e.message; if (!$("dlg").open) $("dlg").showModal();
   }
 }
 
@@ -376,7 +377,11 @@ async function connect(kind){
 $("bConnect").onclick = () => $("dlg").showModal();
 $("bClose").onclick = () => $("dlg").close();
 $("bDemo").onclick = () => { $("dlg").close(); startDemo(); keepAwake(); };
-$("bBle").onclick = () => { connect("ble"); keepAwake(); };
+$("bBle").onclick = () => { $("err").style.color = "#35c6ff"; $("err").textContent = "Klick erkannt – suche Bluetooth-Geräte …"; log("Klick: Bluetooth"); connect("ble"); keepAwake(); };
+function btCheck(){ $("btInfo").textContent = navigator.bluetooth ? "✓ Web Bluetooth ist in diesem Browser verfügbar." : "✗ Web Bluetooth fehlt in diesem Browser. Öffne die Seite in Bluefy (nicht Safari/Chrome auf iOS)."; }
+btCheck(); setTimeout(btCheck, 1500);
+window.addEventListener("error", e => { $("err").style.color = "#ff8a98"; $("err").textContent = "Skriptfehler: " + e.message; });
+window.addEventListener("unhandledrejection", e => { $("err").style.color = "#ff8a98"; $("err").textContent = "Fehler: " + (e.reason && e.reason.message || e.reason); });
 $("bWs").onclick = () => { connect("ws"); keepAwake(); };
 $("bFull").onclick = () => { try{ (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(()=>{}); }catch(e){} };
 async function keepAwake(){ try{ await navigator.wakeLock?.request("screen"); }catch(e){} }
