@@ -156,8 +156,11 @@
   .dtc em{font-style:normal;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--mid);color:#3a2c00}
   .dtc em.act{background:var(--bad);color:#fff}
   .dtc small{font-size:12px;color:var(--dim)}
-  .dtc .dd.r2{color:var(--bad);font-weight:700}
-  .dtc .dd.r1{font-weight:600}
+  .dtc{padding-left:8px;border-left:5px solid transparent}
+  .dtc.c2{border-left-color:var(--bad)} .dtc.c2 b,.dtc .dd.r2{color:var(--bad)}
+  .dtc.c1{border-left-color:#F28C1E} .dtc.c1 b,.dtc .dd.r1{color:#D96F00}
+  .dtc .dd.r2,.dtc .dd.r1{font-weight:700}
+  .dtc .dd b{font-size:inherit;font-family:inherit;color:var(--fg,inherit)}
   .dtc .dd{flex-basis:100%;margin:0;font-size:13px;color:var(--fg,inherit);line-height:1.3}
   @media (max-aspect-ratio: 1/1){ #dtc{grid-template-columns:minmax(0,1fr);padding:0 16px 12px} }
 
@@ -299,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v37</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v38</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -330,7 +333,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v37</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v38</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -739,13 +742,14 @@ $("dGo").onclick = () => {
   dtcJob = true; dtcBusy = true; dtcMsg = "Starte …"; dtcKey = "";
 };
 const DTC_CRIT = new Set(["P0AA6","P0AA1","P0AA4","P0A0D","P0A0E","P0A80","P0A95","P0AFA","P0AFB"]);
-function dtcRate(x){   // grobe Einstufung nach Status und Codegruppe – keine Werkstattdiagnose
+function dtcRate(x, addr){   // grobe Einstufung, keine Werkstattdiagnose. 2 = kritisch (rot), 1 = weniger kritisch (orange)
   const base = x.code.slice(0, 5);
-  if (DTC_CRIT.has(base)) return { lvl:2, t:"Wichtig: Hochvolt-Sicherheit bzw. Batterie betroffen. Bei Warnung im Kombiinstrument nicht weiterfahren oder laden, sondern prüfen lassen." };
-  if (base[0] === "U") return { lvl:x.act ? 1 : 0, t:x.act ? "Kommunikationsfehler zwischen Steuergeräten, im Moment aktiv. Prüfen lassen, wenn er bleibt." : "Kommunikationsfehler zwischen Steuergeräten, aktuell nicht aktiv. Tritt oft einmalig auf, z. B. bei Spannungsschwankung der 12-V-Batterie." };
-  if (x.act) return { lvl:1, t:"Im Moment aktiv. Prüfen lassen, wenn er bleibt." };
-  if (x.t === "früher aufgetreten") return { lvl:0, t:"Trat seit dem letzten Löschen mindestens einmal auf, ist aktuell nicht aktiv." };
-  return { lvl:0, t:"Gespeichert, aktuell nicht aktiv. Kann ein einmaliger Ausreißer sein. Wenn er wiederkommt, prüfen lassen." };
+  if (DTC_CRIT.has(base)) return { lvl:2, t:"Kritisch: Hochvolt-Sicherheit bzw. Batterie betroffen. Bei Warnung im Kombiinstrument nicht weiterfahren oder laden, sondern prüfen lassen." };
+  if (x.act && (addr === "7B" || addr === "7C" || addr === "B9")) return { lvl:2, t:"Kritisch: im Moment aktiver Fehler in Batterie, Antrieb oder DC/DC-Wandler. Bald prüfen lassen." };
+  if (x.act) return { lvl:1, t:"Weniger kritisch: im Moment aktiv. Prüfen lassen, wenn er bleibt." };
+  if (x.t === "Warnleuchte") return { lvl:2, t:"Kritisch: Warnleuchte war angefordert. Prüfen lassen." };
+  if (x.t === "früher aufgetreten") return { lvl:1, t:"Weniger kritisch: trat seit dem letzten Löschen mindestens einmal auf, ist aktuell nicht aktiv." };
+  return { lvl:1, t:"Weniger kritisch: gespeichert, aktuell nicht aktiv. Wenn er wiederkommt, prüfen lassen." };
 }
 function dtcText(r){
   const lines = ["ID.7 Fehlerspeicher " + new Date(r.ts).toLocaleString("de-DE")];
@@ -766,9 +770,9 @@ function renderDtc(){
   if (!r){ setT("dVtxt", "Noch nicht ausgelesen"); setS($("dDot"), "background-color", "var(--dim)"); $("dEcus").textContent = ""; return; }
   const real = e => e.state === "ok" ? e.items.filter(x => !x.nf) : [];
   const all = r.list.flatMap(real), act = all.filter(x => x.act).length;
-  const answered = r.list.filter(e => e.state === "ok").length, crit = all.filter(x => dtcRate(x).lvl === 2).length;
-  setT("dVtxt", all.length === 0 ? "Keine Fehler gefunden" : all.length + (all.length > 1 ? " Einträge" : " Eintrag") + (act ? ", davon " + act + " aktiv" : "") + (crit ? ", " + crit + " wichtig" : ""));
-  setS($("dDot"), "background-color", all.length === 0 ? "var(--ok)" : act || crit ? "var(--bad)" : "var(--mid)");
+  const answered = r.list.filter(e => e.state === "ok").length, crit = r.list.flatMap(e => real(e).map(x => dtcRate(x, e.addr).lvl)).filter(l => l === 2).length;
+  setT("dVtxt", all.length === 0 ? "Keine Fehler gefunden" : all.length + (all.length > 1 ? " Einträge" : " Eintrag") + (act ? ", davon " + act + " aktiv" : "") + (crit ? ", " + crit + " kritisch" : ""));
+  setS($("dDot"), "background-color", all.length === 0 ? "var(--ok)" : crit ? "var(--bad)" : "#F28C1E");
   const when = new Date(r.ts).toLocaleString("de-DE", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" });
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
   $("dEcus").innerHTML = '<div class="es" style="margin-bottom:8px">Stand: ' + when + (r.demo ? " (Demo)" : "") + " · " + answered + " von " + r.list.length + " Steuergeräten haben geantwortet</div>" +
@@ -777,7 +781,7 @@ function renderDtc(){
       const st = e.state === "ok" ? (real(e).length ? (nn ? "+ " + nn + " Einträge ohne Fehler (Test nicht abgeschlossen)" : "") : "keine Fehler" + (nn ? " (" + nn + " Einträge ohne Fehler, Test nicht abgeschlossen)" : "")) : e.state === "nr" ? "Abfrage nicht unterstützt" : "keine Antwort";
       return '<div class="ecu"><div class="eh"><span>' + esc(e.name) + "</span><small>0x" + esc(e.addr) + "</small></div>" +
         (st ? '<div class="es">' + st + "</div>" : "") +
-        (e.state === "ok" ? real(e).map(x => '<div class="dtc"><b>' + esc(x.code) + "</b><em" + (x.act ? ' class="act"' : "") + ">" + esc(x.t) + "</em><small>" + esc(x.hex) + (x.st ? " · Status " + esc(x.st) : "") + "</small>" + (dtcInfo(x.code) ? "<p class=\"dd\"><b>" + esc(dtcInfo(x.code)) + "</b></p>" : "") + "<p class=\"dd r" + dtcRate(x).lvl + "\">" + esc(dtcRate(x).t) + "</p></div>").join("") : "") + "</div>";
+        (e.state === "ok" ? real(e).map(x => '<div class="dtc c' + dtcRate(x, e.addr).lvl + '"><b>' + esc(x.code) + "</b><em" + (x.act ? ' class="act"' : "") + ">" + esc(x.t) + "</em><small>" + esc(x.hex) + (x.st ? " · Status " + esc(x.st) : "") + "</small>" + (dtcInfo(x.code) ? "<p class=\"dd\"><b>" + esc(dtcInfo(x.code)) + "</b></p>" : "") + "<p class=\"dd r" + dtcRate(x, e.addr).lvl + "\">" + esc(dtcRate(x, e.addr).t) + "</p></div>").join("") : "") + "</div>";
     }).join("");
 }
 
