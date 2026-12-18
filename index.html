@@ -107,6 +107,19 @@
     .st .num{font-size:clamp(26px,8vw,36px)}
   }
 
+  /* ---------- Ansicht „Groß“: nur Geschwindigkeit, Leistung, Akku ---------- */
+  #digi.big #dTiles{display:none}
+  #digi.big{grid-template-columns:1.15fr 1fr;grid-template-areas:"hero hero" "speed mid"}
+  #digi.big #dSpeedC .big{font-size:clamp(110px,min(24vw,66vh),300px)}
+  #digi.big #dPowW{font-size:clamp(50px,min(13vw,24vh),130px)}
+  #digi.big #dSocW{font-size:clamp(50px,min(13vw,24vh),130px)}
+  #digi.big #dFoot{font-size:15px}
+  @media (max-aspect-ratio:1/1){
+    #digi.big{grid-template-columns:minmax(0,1fr);grid-template-areas:"hero" "speed" "mid"}
+    #digi.big #dSpeedC .big{font-size:clamp(130px,48vw,230px)}
+    #digi.big #dPowW,#digi.big #dSocW{font-size:clamp(60px,21vw,100px)}
+  }
+
   @media (min-aspect-ratio:1/1) and (max-height:380px){
     header button{height:32px}
     #hero{font-size:19px;min-height:22px}
@@ -212,7 +225,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v21</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v22</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -241,7 +254,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v21</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v22</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -302,7 +315,7 @@ function frame(now){
   const dt = Math.min(0.1, (now - last)/1000); last = now;
   const k = 1 - Math.exp(-dt*8);
   for (const key of ["speed","soc","power","batTemp"]) if (metrics[key] != null) shown[key] += (metrics[key] - shown[key]) * k;
-  if (view === "digital") renderDigital(); else if (view === "temp") renderTemp();
+  if (view === "digital" || view === "big") renderDigital(); else if (view === "temp") renderTemp();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -431,13 +444,13 @@ function renderTemp(){
 }
 
 /* ============ Ansicht ============ */
-const VIEWS = ["digital","temp"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen" };
+const VIEWS = ["digital","big","temp"], VIEW_NAME = { digital:"Digital", big:"Groß", temp:"Temperaturen" };
 let view = "digital";
 try{ view = localStorage.getItem("id7view") || "digital"; }catch(e){}
 function setView(v){
   view = v; try{ localStorage.setItem("id7view", v); }catch(e){}
   if (!VIEWS.includes(v)) v = view = "digital";
-  $("digi").hidden = v !== "digital"; $("temp").hidden = v !== "temp";
+  $("digi").hidden = v !== "digital" && v !== "big"; $("digi").classList.toggle("big", v === "big"); $("temp").hidden = v !== "temp";
   $("bView").textContent = VIEW_NAME[VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]];
 }
 $("bView").onclick = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
