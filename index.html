@@ -103,9 +103,9 @@
     #dRangeW{font-size:clamp(24px,7.5vw,34px)}
     .akhead{flex-direction:column;align-items:flex-start;gap:6px}
     .akhead>div:last-child{text-align:left}
+    #dFoot{white-space:normal;font-size:12px;line-height:1.25;margin-top:4px}
     .akhead>div:last-child .lb{text-align:left!important}
     #dRangeW{text-align:left}
-    #dFoot{display:none}
     .batt{height:30px;margin-top:10px}
     #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(3,minmax(54px,1fr));gap:8px}
     .st .num{font-size:clamp(26px,8vw,36px)}
@@ -131,7 +131,8 @@
     .st{padding:3px 10px;gap:1px}
     .st .lb{font-size:11px}
     .st .num{font-size:clamp(20px,7.4vh,40px)}
-    #dFoot{display:none}
+    #dFoot{font-size:12px;margin-top:3px}
+    #dSocW{font-size:clamp(38px,min(9vw,10.5vh),84px)}
     #dPowC,#dAkkuC{padding:8px 14px}
     .batt{height:24px;margin-top:10px}
   }
@@ -229,7 +230,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v26</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v27</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -258,7 +259,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v26</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v27</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -301,7 +302,7 @@
 "use strict";
 /* ============ Zustand ============ */
 const metrics = {            // Rohwerte (null = keine Daten)
-  speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, odo:null,
+  speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, range2:null, odo:null,
   tMin:null, tMax:null, energy:null, capObd:null, chgI:null, chgPow:null,
   bIn:null, bOut:null, mot:null, rot:null, drvIn:null, drvEcu:null, acPow:null, acRpm:null, evap:null, cabin:null, outT:null
 };
@@ -471,7 +472,7 @@ const TILES = [
   ["temp", "Akku",            "°C"],
   ["chg",  "Laden möglich", "kW"]
 ];
-$("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
+$("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"||k==="temp"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
 
 const setT = (id, txt) => { const e = $(id); if (e.textContent !== txt) e.textContent = txt; };
 const setS = (e, prop, val) => { if (e.style.getPropertyValue(prop) !== val) e.style.setProperty(prop, val); };
@@ -482,8 +483,9 @@ for (const id of ["dFill","dLim","dSoc","dRangeW","dFoot","dPow","dPowBar","hero
 /* Plausibilitätsfilter für die Anzeige */
 const tempOk = v => v != null && v >= -40 && v <= 80;
 function rangeKm(){
-  if (metrics.range == null) return null;
-  const km = metrics.range * (cfg.ru === "mi" ? 1.609 : 1);
+  const raw = metrics.range != null ? metrics.range : metrics.range2;
+  if (raw == null) return null;
+  const km = raw * (metrics.range != null && cfg.ru === "mi" ? 1.609 : 1);
   return km >= 0 && km <= 1000 ? Math.round(km) : null;
 }
 function tempInfo(){          // {text, min, max} oder null
@@ -779,6 +781,8 @@ const STD_PIDS = [
   {key:"chgI",    header:null, cmd:"221E1B", formula:"(A*256+B)/5",                           every:8, opt:true},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
   {key:"range",   group:"e710",  cmd:"222AB6", formula:"N>=3 ? B*256+C : A*256+B",              every:60, opt:true},
+  // Ersatz-Abfrage (OBDb ID4_RANGE_EST_CAN, Bytes C,D in km), falls 2AB6 nicht antwortet
+  {key:"range2",  group:"e710",  cmd:"222AB5", formula:"N>=4 ? C*256+D : null",                 every:60, opt:true},
   // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
   {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
   {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300, opt:true},
