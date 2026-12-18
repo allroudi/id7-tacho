@@ -65,7 +65,7 @@
 
 <pre id="foot" style="position:fixed;left:8px;right:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:10px ui-monospace,Menlo,monospace;color:#7d8da3;pointer-events:none;white-space:pre-wrap;max-height:90px;overflow:hidden"></pre>
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v5</small></h2>
+  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v6</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:#ff8a98;font-weight:600;margin-top:8px"></p>
@@ -304,25 +304,16 @@ const STD_PIDS = [
   {key:"soc",   header:null, cmd:"015B", formula:"A*100/255", fails:0}
 ];
 let customPids = [];
-try{ customPids = JSON.parse(localStorage.getItem("id7pids") || "[]"); }catch(e){}
-$("pidCfg").value = customPids.length ? JSON.stringify(customPids, null, 2) :
-`[
-  {
-    "key": "soc",
-    "header": "7E5",
-    "cmd": "22028C",
-    "formula": "A*100/250"
-  }
-]
-/* ↑ Beispiel – Beschreibung & Formel musst du für deinen ID.7 selbst prüfen.
-   Entferne diesen Kommentar, bevor du speicherst. */`;
+try{ customPids = JSON.parse(localStorage.getItem("id7pids2") || "[]"); }catch(e){}
+$("pidCfg").value = customPids.length ? JSON.stringify(customPids, null, 2) : "[]";
+// Beispiel: [{"key":"soc","header":"7E5","cmd":"22XXXX","formula":"A*100/255"}]
 $("bSavePid").onclick = () => {
   try{
     const txt = $("pidCfg").value.replace(/\/\*[\s\S]*?\*\//g, "");
     const arr = JSON.parse(txt);
     if (!Array.isArray(arr)) throw new Error("Muss eine Liste sein");
     arr.forEach(p => { if (!p.key || !p.cmd || !p.formula) throw new Error("key, cmd und formula sind Pflicht"); });
-    customPids = arr; try{ localStorage.setItem("id7pids", JSON.stringify(arr)); }catch(e){}
+    customPids = arr; try{ localStorage.setItem("id7pids2", JSON.stringify(arr)); }catch(e){}
     log("PIDs gespeichert: " + arr.length);
   }catch(e){ log("PID-JSON ungültig: " + e.message); }
 };
@@ -360,7 +351,7 @@ async function initAndPoll(){
         if (Number.isFinite(v)){ metrics[p.key] = v; derive(); }
       }catch(e){ log("Fehler: " + e.message); if (!transport) return; p.fails++; }
     }
-    if (!any){ log("Keine PID liefert Daten."); await new Promise(r => setTimeout(r, 1500)); }
+    if (!any){ if (!window._noPidLogged){ log("Keine PID liefert Daten – Auto antwortet nicht (Zündung an?)."); window._noPidLogged = true; } await new Promise(r => setTimeout(r, 1500)); }
   }
 }
 function derive(){
