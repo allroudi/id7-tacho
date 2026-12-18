@@ -48,7 +48,7 @@
 
   /* ---------- Digital-Ansicht ---------- */
   #digi{flex:1;min-height:0;display:grid;gap:12px;padding:6px 18px 16px;overflow:visible;
-    grid-template-columns:1.1fr 1fr 1.05fr;grid-template-rows:auto minmax(0,1fr);
+    grid-template-columns:1fr .95fr 1.35fr;grid-template-rows:auto minmax(0,1fr);
     grid-template-areas:"hero hero hero" "speed mid tiles"}
   .num{font-family:var(--num);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1}
   .lb{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:600;white-space:nowrap}
@@ -82,10 +82,10 @@
   .lim::before{content:attr(data-l);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font-size:10px;font-weight:600;line-height:1;padding-bottom:2px;color:var(--dim)}
   #dFoot{font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:6px}
 
-  #dTiles{grid-area:tiles;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(0,1fr));gap:10px}
+  #dTiles{grid-area:tiles;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(0,1fr));gap:8px}
   .st{background:var(--track);border-radius:16px;box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);padding:5px 10px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:3px;overflow:hidden}
-  .st .lb{font-size:11px;letter-spacing:.05em;overflow:hidden;text-overflow:ellipsis}
-  .st .num{font-size:clamp(22px,6.4vh,40px);white-space:nowrap}
+  .st .lb{font-size:12px;letter-spacing:.05em;overflow:hidden;text-overflow:ellipsis}
+  .st .num{font-size:clamp(22px,8.2vh,44px);white-space:nowrap}
   .st .num small{font-size:.4em;font-weight:600;color:var(--dim);margin-left:.25em;letter-spacing:.02em}
 
   @media (max-aspect-ratio:1/1){
@@ -105,6 +105,18 @@
     .batt{height:36px}
     #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(4,minmax(54px,1fr));gap:8px}
     .st .num{font-size:clamp(26px,8vw,36px)}
+  }
+
+  @media (min-aspect-ratio:1/1) and (max-height:380px){
+    header button{height:32px}
+    #hero{font-size:19px;min-height:22px}
+    #digi{gap:8px;padding:2px 14px 10px}
+    .st{padding:3px 10px;gap:1px}
+    .st .lb{font-size:11px}
+    .st .num{font-size:clamp(20px,7.4vh,40px)}
+    #dFoot{display:none}
+    #dPowC,#dAkkuC{padding:8px 14px}
+    .batt{height:24px;margin-top:10px}
   }
 
   /* ---------- Seite Temperaturen ---------- */
@@ -200,7 +212,7 @@
 <main id="temp" hidden></main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v19</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v21</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -229,7 +241,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v19</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v21</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
