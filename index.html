@@ -302,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v39</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v40</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -343,7 +343,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v39</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v40</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -1146,9 +1146,9 @@ const STD_PIDS = [
   // Max. Ladestrom laut Batteriemanagement (OBDb ID4_HVBAT_I_LIM_CHG, ÷5 A) → mögliche Ladeleistung = Spannung × Strom
   {key:"chgI",    header:null, cmd:"221E1B", formula:"(A*256+B)/5",                           every:8, opt:true},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
-  {key:"range",   group:"e710",  cmd:"222AB6", formula:"N>=3 ? B*256+C : A*256+B",              every:60, opt:true},
+  {key:"range",   group:"e710",  cmd:"222AB6", formula:"A*256+B",                              every:60, opt:true},
   // Ersatz-Abfrage (OBDb ID4_RANGE_EST_CAN, Bytes C,D in km), falls 2AB6 nicht antwortet
-  {key:"range2",  group:"e710",  cmd:"222AB5", formula:"N>=4 ? C*256+D : null",                 every:60, opt:true},
+  {key:"range2",  group:"e710",  cmd:"222AB5", formula:"A*256+B",                              every:60, opt:true},
   // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
   {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
   {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300, opt:true},
