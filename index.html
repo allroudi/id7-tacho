@@ -185,7 +185,7 @@
     <section class="sc" id="dAkkuC">
       <div class="akhead">
         <div><div class="lb">Akku</div><div class="num" id="dSocW"><span id="dSoc">–</span><span class="unit">%</span></div></div>
-        <div><div class="lb" style="text-align:right">Reichweite</div><div class="num" id="dRangeW"><span id="dRange">–</span><span class="unit">km</span></div></div>
+        <div hidden><div class="lb" style="text-align:right">Reichweite</div><div class="num" id="dRangeW"><span id="dRange">–</span><span class="unit">km</span></div></div>
       </div>
       <div class="batt" id="dBatt"><i class="fill" id="dFill"></i><b class="lim" id="dLim" data-l="80"></b></div>
       <div id="dFoot">–</div>
@@ -195,7 +195,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v12</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v13</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -224,7 +224,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v12</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v13</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und fließen in Energie, Kosten und Ladelimit-Strich ein.</p>
   <div class="cols">
     <div>
@@ -347,7 +347,7 @@ const updSoc = makeGauge($("gSoc"), {size:300, min:0, max:100, major:20, minor:1
   colorFn: v => v < 15 ? "#ff5468" : v < 30 ? "#ffb020" : "#38e08a"});
 
 /* Mini-Anzeigen */
-$("mini").innerHTML = ["Batt °C|miT","Volt|miV","Ampere|miA","Reichw. km|miR","km-Stand|miO"].map(s => { const [l,i] = s.split("|"); return `<div><b id="${i}">–</b><span>${l}</span></div>`; }).join("");
+$("mini").innerHTML = ["Batt °C|miT","Volt|miV","Ampere|miA","km-Stand|miO"].map(s => { const [l,i] = s.split("|"); return `<div><b id="${i}">–</b><span>${l}</span></div>`; }).join("");
 function fmt(v, d){ return v == null ? "–" : v.toFixed(d); }
 
 /* ============ Render-Schleife mit Glättung ============ */
@@ -362,7 +362,6 @@ function frame(now){
   $("miT").textContent = fmt(metrics.batTemp, 0);
   $("miV").textContent = fmt(metrics.voltage, 0);
   $("miA").textContent = fmt(metrics.current, 0);
-  $("miR").textContent = fmt(metrics.range, 0);
   $("miO").textContent = metrics.odo == null ? "–" : Math.round(metrics.odo).toLocaleString("de-DE");
   if (view === "digital") renderDigital();
   requestAnimationFrame(frame);
@@ -505,7 +504,7 @@ for (const id of ["dFill","dLim","dSoc","dRangeW","dFoot","dPow","dPowBar","hero
 /* Plausibilitätsfilter für die Anzeige */
 const tempOk = v => v != null && v >= -40 && v <= 80;
 function rangeKm(){
-  if (metrics.range == null) return null;
+  return null;   // Reichweite kommt vom ID.7 nicht per OBD – nicht anzeigen
   const km = metrics.range * (cfg.ru === "mi" ? 1.609 : 1);
   return km >= 0 && km <= 1000 ? Math.round(km) : null;
 }
@@ -799,7 +798,6 @@ const STD_PIDS = [
   {key:"tMax",    header:null, cmd:"221E0E", formula:"((A*256+B)<<16>>16)/64",                every:8, opt:true},
   {key:"tMin",    header:null, cmd:"221E0F", formula:"((A*256+B)<<16>>16)/64",                every:8, opt:true},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
-  {key:"range",   group:"e710",  cmd:"222AB6", formula:"N>=3 ? B*256+C : A*256+B",              every:60},
   // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
   {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
   {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300, opt:true},
