@@ -137,6 +137,31 @@
     .batt{height:24px;margin-top:10px}
   }
 
+  /* ---------- Seite Zellen ---------- */
+  #cells{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:12px;padding:6px 18px 16px;align-content:start}
+  #cells .sc{gap:8px;padding:12px 14px}
+  #cells h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:700}
+  #cVerdict{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:700;min-height:26px}
+  #cDot{width:12px;height:12px;border-radius:50%;flex:0 0 auto;background:var(--dim)}
+  #cells .tg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+  #cells .st{min-height:56px}
+  #cells .st .num{font-size:clamp(20px,5vh,30px)}
+  #cList{font-size:14px;line-height:1.45;color:var(--ink)}
+  #cList b{font-variant-numeric:tabular-nums}
+  #cMeta{font-size:12px;color:var(--dim)}
+  #cReset{align-self:flex-start;font-size:12px;height:30px}
+  #cMap{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:5px}
+  .cc{border-radius:8px;padding:3px 2px;text-align:center;font-variant-numeric:tabular-nums;line-height:1.15;background:var(--ok);color:#0B2417}
+  .cc b{display:block;font-size:9px;font-weight:600;opacity:.75}
+  .cc span{font-size:12px;font-weight:700}
+  .cc.c1{background:var(--mid);color:#3a2c00}
+  .cc.c2{background:var(--bad);color:#fff}
+  .cc.c3{background:var(--track);color:var(--dim)}
+  #cLegend{font-size:11px;color:var(--dim);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  #cLegend span{width:10px;height:10px;border-radius:3px;display:inline-block;margin-left:6px}
+  #cLegend .l0{background:var(--ok)} #cLegend .l1{background:var(--mid)} #cLegend .l2{background:var(--bad)} #cLegend .l3{background:var(--track)}
+  @media (max-aspect-ratio: 1/1){ #cells{grid-template-columns:minmax(0,1fr);padding:0 16px 12px} #cells .st .num{font-size:clamp(24px,7vw,32px)} }
+
   /* ---------- Seite Temperaturen ---------- */
   #temp{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:6px 18px 16px;align-content:start}
   #temp .sc{gap:8px;padding:12px 14px}
@@ -228,9 +253,19 @@
 </main>
 
 <main id="temp" hidden></main>
+<main id="cells" hidden>
+  <section class="sc" id="cSum">
+    <div id="cVerdict"><i id="cDot"></i><span id="cVtxt">–</span></div>
+    <div class="tg" id="cTiles"></div>
+    <div id="cList"></div>
+    <div id="cMeta"></div>
+    <button id="cReset">Auswertung zurücksetzen</button>
+  </section>
+  <section class="sc" id="cMapC"><h3>Zellspannungen</h3><div id="cMap"></div><div id="cLegend"><span class="l0"></span>normal <span class="l1"></span>leicht abweichend <span class="l2"></span>auffällig <span class="l3"></span>kein Wert</div></section>
+</main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v30</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v31</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -259,7 +294,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v30</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v31</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -303,7 +338,7 @@
 /* ============ Zustand ============ */
 const metrics = {            // Rohwerte (null = keine Daten)
   speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, range2:null, odo:null,
-  tMin:null, tMax:null, energy:null, capObd:null, chgI:null, chgPow:null,
+  cVmax:null, cVmin:null, cIdMax:null, cIdMin:null, energy:null, capObd:null, chgI:null, chgPow:null,
   bIn:null, bOut:null, mot:null, rot:null, drvIn:null, drvEcu:null, acPow:null, acRpm:null, evap:null, cabin:null, outT:null
 };
 const mts = {};              // Zeitstempel (ms) der letzten gültigen Messung je Wert – erkennt veraltete Daten (Auto aus)
@@ -320,7 +355,7 @@ function frame(now){
   const dt = Math.min(0.1, (now - last)/1000); last = now;
   const k = 1 - Math.exp(-dt*8);
   for (const key of ["speed","soc","power","batTemp"]) if (metrics[key] != null) shown[key] += (metrics[key] - shown[key]) * k;
-  if (view === "digital" || view === "big") renderDigital(); else if (view === "temp") renderTemp();
+  if (view === "digital" || view === "big") renderDigital(); else if (view === "temp") renderTemp(); else if (view === "cells") renderCells();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -468,7 +503,7 @@ setInterval(() => {
 
 /* ============ Seite Temperaturen ============ */
 const TEMP_SECTIONS = [
-  ["Akku", [["tMin","Zellen min","°C","t"],["tMax","Zellen max","°C","t"],["bIn","Kühlm. Ein","°C","t"],["bOut","Kühlm. Aus","°C","t"]]],
+  ["Akku", [["batTemp","Akku","°C","t"],["bIn","Kühlm. Ein","°C","t"],["bOut","Kühlm. Aus","°C","t"]]],
   ["Antrieb", [["mot","Motor","°C","t"],["rot","Rotor","°C","t"],["drvIn","Kühlm. Ein","°C","t"],["drvEcu","Steuergerät","°C","t"]]],
   ["Klimaanlage", [["acPow","Kompressor","kW","k"],["acRpm","Drehzahl","U/min","r"],["evap","Verdampfer","°C","t"],["cabin","Innenraum","°C","t"],["outT","Außen","°C","t"]]]
 ];
@@ -486,14 +521,113 @@ function renderTemp(){
   }
 }
 
+/* ============ Seite Zellen: Zellspannungen & Auffälligkeiten ============ */
+const CELL_MAX = 108, CELL_CHUNK = 8;
+const cellState = { next:0, limit:CELL_MAX, buf:[], bad:0 };
+let cellRes = null;                          // Ergebnis der letzten vollständigen Messung
+let cellHist = { sweeps:0, flags:[] };       // wie oft war Zelle i auffällig (über mehrere Messungen)
+try{
+  const h = JSON.parse(localStorage.getItem("id7cells") || "null");
+  if (h && Number.isFinite(h.sweeps) && Array.isArray(h.flags) && h.flags.every(Number.isFinite) && h.flags.length <= 400) cellHist = { sweeps:h.sweeps, flags:h.flags };
+}catch(e){}
+const saveCells = () => { try{ localStorage.setItem("id7cells", JSON.stringify(cellHist)); }catch(e){} };
+
+async function cellStep(){                  // fragt die nächsten Zellen ab; false = keine Zellspannungen verfügbar
+  let okAny = false;
+  for (let n = 0; n < CELL_CHUNK && polling; n++){
+    const i = cellState.next, cmd = "22" + (0x1E40 + i).toString(16).toUpperCase();
+    const raw = await send(cmd);
+    const b = parseResp(raw, "62" + cmd.slice(2));
+    if (b && b.length >= 2){
+      const v = (b[0]*256 + b[1]) / 1000 + 1;
+      cellState.buf[i] = v > 2 && v < 4.5 ? v : null; cellState.bad = 0; okAny = true;
+    } else if (i === 0){ return false; }
+    else if (cellState.bad++ < 1){ continue; }                         // einmal wiederholen
+    else { cellState.limit = i; cellState.buf.length = i; cellState.bad = 0; }   // Ende der Zellen erreicht
+    if (cellState.buf.length >= cellState.limit || i + 1 >= cellState.limit){
+      cellSweepDone(cellState.buf.slice(0, cellState.limit)); cellState.next = 0; cellState.buf = []; break;
+    }
+    if (b) cellState.next = i + 1;
+  }
+  return okAny;
+}
+
+function median(a){ const x = a.slice().sort((p, q) => p - q), m = x.length >> 1; return x.length % 2 ? x[m] : (x[m-1] + x[m]) / 2; }
+function analyseCells(vals, load){
+  const ok = vals.filter(v => v != null);
+  if (ok.length < 12) return null;
+  const med = median(ok), mad = median(ok.map(v => Math.abs(v - med))), sigma = 1.4826 * mad;
+  const thr = Math.max(4 * sigma, load ? 0.040 : 0.015);                // Mindestabweichung: 15 mV (Ruhe) bzw. 40 mV (unter Last)
+  const dev = vals.map(v => v == null ? null : v - med);
+  const flagged = [];
+  vals.forEach((v, i) => { if (v != null && (Math.abs(v - med) > thr || v < 3.0 || v > 4.25)) flagged.push(i); });
+  const mn = Math.min(...ok), mx = Math.max(...ok);
+  return { vals, dev, med, thr, flagged, min:mn, max:mx, delta:(mx - mn) * 1000, mean:ok.reduce((a, b) => a + b, 0) / ok.length, n:ok.length, load, ts:Date.now() };
+}
+function cellSweepDone(vals){
+  const res = analyseCells(vals, Math.abs(metrics.current || 0) > 20);
+  if (!res) return;
+  cellRes = res;
+  if (demoTimer == null){
+    cellHist.sweeps++;
+    while (cellHist.flags.length < vals.length) cellHist.flags.push(0);
+    for (const i of res.flagged) cellHist.flags[i]++;
+    saveCells();
+  }
+}
+$("cReset").onclick = () => { cellHist = { sweeps:0, flags:[] }; saveCells(); cellRes = null; cellKey = ""; };
+
+const fv = v => nf(v, 3), fmv = d => (d < 0 ? "−" : "+") + Math.round(Math.abs(d) * 1000);
+$("cTiles").innerHTML = [["min","Niedrigste","V"],["max","Höchste","V"],["delta","Abstand","mV"],["mean","Mittel","V"]]
+  .map(([k,l,u]) => `<div class="st"><div class="lb">${l}</div><div class="num"><span id="ct_${k}">–</span><small>${u}</small></div></div>`).join("");
+let cellKey = "", cellMapN = 0;
+function renderCells(){
+  const r = cellRes, prog = cellState.next, key = r ? r.ts + "|" + cellHist.sweeps : "x" + prog + "|" + isFresh("cVmax", 90000);
+  const bmsOk = isFresh("cVmax", 90000) && isFresh("cVmin", 90000);
+  const k2 = key + "|" + bmsOk + "|" + (bmsOk ? metrics.cVmax + metrics.cVmin : "") + "|" + (r ? "" : prog);
+  if (k2 === cellKey) return; cellKey = k2;
+  if (!r){
+    setT("cVtxt", bmsOk ? "Einzelzellen werden gemessen … " + prog + "/" + (cellState.limit) : "Keine Zellspannungen – Auto an (Ready)?");
+    setS($("cDot"), "background-color", "var(--dim)");
+    setT("ct_min", bmsOk ? fv(metrics.cVmin) : "–"); setT("ct_max", bmsOk ? fv(metrics.cVmax) : "–");
+    setT("ct_delta", bmsOk ? String(Math.round((metrics.cVmax - metrics.cVmin) * 1000)) : "–"); setT("ct_mean", "–");
+    $("cList").textContent = ""; $("cMeta").textContent = bmsOk ? "BMS meldet: höchste Zelle Nr. " + metrics.cIdMax + ", niedrigste Zelle Nr. " + metrics.cIdMin + ". Die Seite offen lassen, eine Messung dauert etwa 10 bis 30 s." : "Seite offen lassen, eine Messung dauert etwa 10 bis 30 s.";
+    $("cMap").textContent = ""; cellMapN = 0; return;
+  }
+  const n = r.vals.length, cons = [];
+  const fl = (cellHist.flags || []);
+  for (let i = 0; i < n; i++) if (cellHist.sweeps >= 5 && (fl[i] || 0) / cellHist.sweeps >= 0.6) cons.push(i);
+  const now = r.flagged.slice().sort((a, b) => Math.abs(r.dev[b]) - Math.abs(r.dev[a]));
+  let txt, col;
+  if (now.length === 0 && cons.length === 0){ txt = "Alle " + r.n + " Zellen unauffällig"; col = "var(--ok)"; }
+  else if (now.length === 0){ txt = cons.length + " Zelle" + (cons.length > 1 ? "n" : "") + " früher auffällig"; col = "var(--mid)"; }
+  else { txt = now.length + " auffällige Zelle" + (now.length > 1 ? "n" : ""); col = "var(--bad)"; }
+  setT("cVtxt", txt); setS($("cDot"), "background-color", col);
+  setT("ct_min", fv(r.min)); setT("ct_max", fv(r.max)); setT("ct_delta", String(Math.round(r.delta))); setT("ct_mean", fv(r.mean));
+  let h = "";
+  if (now.length) h += "<div>Jetzt auffällig: " + now.slice(0, 6).map(i => "<b>#" + (i + 1) + "</b> " + fv(r.vals[i]) + " V (" + fmv(r.dev[i]) + " mV)").join(" · ") + (now.length > 6 ? " …" : "") + "</div>";
+  if (cons.length) h += "<div>Wiederholt auffällig: " + cons.slice(0, 8).map(i => "<b>#" + (i + 1) + "</b> (" + fl[i] + " von " + cellHist.sweeps + ")").join(" · ") + "</div>";
+  $("cList").innerHTML = h;
+  $("cMeta").textContent = "Mittelwert (Median) " + fv(r.med) + " V · Schwelle ±" + Math.round(r.thr * 1000) + " mV" + (r.load ? " (unter Last)" : " (Ruhe)") + " · " + cellHist.sweeps + " Messung" + (cellHist.sweeps === 1 ? "" : "en") + " ausgewertet" + (bmsOk ? " · BMS: Zelle " + metrics.cIdMax + " höchste, " + metrics.cIdMin + " niedrigste" : "");
+  const map = $("cMap");
+  if (cellMapN !== n){
+    map.innerHTML = r.vals.map((_, i) => `<div class="cc" id="cc${i}"><b>${i + 1}</b><span>–</span></div>`).join(""); cellMapN = n;
+  }
+  r.vals.forEach((v, i) => {
+    const el = $("cc" + i), d = r.dev[i], cls = v == null ? "cc c3" : r.flagged.includes(i) ? "cc c2" : Math.abs(d) > r.thr * 0.5 ? "cc c1" : "cc";
+    if (el.className !== cls) el.className = cls;
+    const t = v == null ? "–" : nf(v, 3); if (el.lastChild.textContent !== t) el.lastChild.textContent = t;
+  });
+}
+
 /* ============ Ansicht ============ */
-const VIEWS = ["digital","temp"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen" };
+const VIEWS = ["digital","temp","cells"], VIEW_NAME = { digital:"Digital", temp:"Temperaturen", cells:"Zellen" };
 let view = "digital";
 try{ view = localStorage.getItem("id7view2") || "digital"; }catch(e){}
 function setView(v){
   view = v; try{ localStorage.setItem("id7view2", v); }catch(e){}
   if (!VIEWS.includes(v)) v = view = "digital";
-  $("digi").hidden = v !== "digital" && v !== "big"; $("digi").classList.toggle("big", v === "big"); $("temp").hidden = v !== "temp";
+  $("digi").hidden = v !== "digital" && v !== "big"; $("digi").classList.toggle("big", v === "big"); $("temp").hidden = v !== "temp"; $("cells").hidden = v !== "cells";
   $("bView").textContent = VIEW_NAME[VIEWS[(VIEWS.indexOf(v) + 1) % VIEWS.length]];
 }
 $("bView").onclick = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
@@ -528,12 +662,6 @@ function rangeKm(){
   return km >= 0 && km <= 1000 ? Math.round(km) : null;
 }
 function tempInfo(){          // {text, min, max} oder null
-  let a = metrics.tMin, b = metrics.tMax;
-  if (tempOk(a) && tempOk(b)){
-    if (a > b) [a, b] = [b, a];
-    const ra = Math.round(a), rb = Math.round(b), sg = x => x < 0 ? "−" + Math.abs(x) : String(x);
-    return { text: ra === rb ? sg(ra) : ra < 0 ? sg(ra) + " bis " + sg(rb) : ra + "–" + rb };
-  }
   if (tempOk(metrics.batTemp)){ const r = Math.round(metrics.batTemp); return { text: r < 0 ? "−" + Math.abs(r) : String(r) }; }
   return null;
 }
@@ -642,7 +770,7 @@ function renderDigital(){
   setT2($ecoLb, "Eco-Tempo" + (ei && ei.eff != null ? " · " + ei.eff + " %" : ""));
   setC($("tile_eco"), "old", ei != null && !ei.learned);
   setT("t_chg", metrics.chgPow != null && metrics.chgPow >= 0 && metrics.chgPow <= 400 ? String(Math.round(metrics.chgPow)) : "–");
-  setC($dBatt.tile_temp, "old", ti != null && !isFresh(metrics.tMin != null ? "tMin" : "batTemp", 120000));
+  setC($dBatt.tile_temp, "old", ti != null && !isFresh("batTemp", 120000));
 }
 
 /* ============ Einstellungsdialog ============ */
@@ -714,9 +842,17 @@ function startDemo(){
     metrics.speed = Math.max(0, v); metrics.power = power; metrics.soc = soc;
     metrics.batTemp = 24 + t*0.02; metrics.voltage = 380 + 15*Math.sin(t/20) - power*0.04;
     metrics.current = power*1000/metrics.voltage; metrics.range = soc*4.7; metrics.odo = 12345 + t/360;
-    metrics.tMin = metrics.batTemp - 1.5; metrics.tMax = metrics.batTemp + 1.5; metrics.energy = soc/100*cfg.cap; metrics.capObd = 77; metrics.bIn = metrics.batTemp - 2; metrics.bOut = metrics.batTemp + 1; metrics.mot = 62 + power*0.15; metrics.rot = 70 + power*0.12; metrics.drvIn = 45 + power*0.05; metrics.drvEcu = 55 + power*0.08; metrics.acPow = 900 + 300*Math.sin(t/7); metrics.acRpm = 2800; metrics.evap = 6; metrics.cabin = 21.5; metrics.outT = 4.5; metrics.chgI = 190; metrics.chgPow = metrics.voltage * 190 / 1000;
+    metrics.energy = soc/100*cfg.cap; metrics.capObd = 77; metrics.bIn = metrics.batTemp - 2; metrics.bOut = metrics.batTemp + 1; metrics.mot = 62 + power*0.15; metrics.rot = 70 + power*0.12; metrics.drvIn = 45 + power*0.05; metrics.drvEcu = 55 + power*0.08; metrics.acPow = 900 + 300*Math.sin(t/7); metrics.acRpm = 2800; metrics.evap = 6; metrics.cabin = 21.5; metrics.outT = 4.5; metrics.chgI = 190; metrics.chgPow = metrics.voltage * 190 / 1000;
+    metrics.cVmax = 3.911; metrics.cVmin = 3.858; metrics.cIdMax = 88; metrics.cIdMin = 37;
     const ts = Date.now(); for (const k in metrics) mts[k] = ts;
   }, 100);
+  demoCells();
+}
+
+function demoCells(){
+  const mk = () => { const v = []; for (let i = 0; i < 108; i++) v.push(3.905 + (Math.random() - .5) * 0.012); v[36] -= 0.047; v[87] += 0.031; v[12] = null; return v; };
+  const t = setInterval(() => { if (demoTimer == null){ clearInterval(t); return; } const res = analyseCells(mk(), false); if (res) cellRes = res; }, 3000);
+  setTimeout(() => { if (demoTimer != null){ const res = analyseCells(mk(), false); if (res) cellRes = res; } }, 300);
 }
 
 /* ============ Transporte ============ */
@@ -724,6 +860,7 @@ let transport = null;
 function stopAll(){
   clearInterval(demoTimer); demoTimer = null;
   polling = false;
+  cellRes = null; cellState.next = 0; cellState.buf = []; cellState.limit = CELL_MAX; cellState.bad = 0; cellKey = "";
   if (transport){ try{ transport.close(); }catch(e){} transport = null; }
   for (const k in metrics) metrics[k] = null;
   for (const k in mts) delete mts[k];
@@ -825,10 +962,7 @@ const STD_PIDS = [
   {key:"voltage", header:null, cmd:"221E3B", formula:"(A*256+B)/4",                           every:2},
   {key:"soc",     header:null, cmd:"22028C", formula:"Math.max(0,Math.min(100,A*20.4/46-6.4))", every:8},
   {key:"batTemp", header:null, cmd:"222A0B", formula:"A/2-40",                                every:8},
-  // Min/Max-Zelltemperatur (BMS, OBDb ID4_HVBAT_T_MAX/T_MIN): 16 Bit mit Vorzeichen, /64 °C
   // opt:true = am ID.7 noch nicht bestätigt → bei NO DATA wachsende Pause (bremst Speed nicht dauerhaft aus)
-  {key:"tMax",    header:null, cmd:"221E0E", formula:"((A*256+B)<<16>>16)/64",                every:8, opt:true},
-  {key:"tMin",    header:null, cmd:"221E0F", formula:"((A*256+B)<<16>>16)/64",                every:8, opt:true},
   // Max. Ladestrom laut Batteriemanagement (OBDb ID4_HVBAT_I_LIM_CHG, ÷5 A) → mögliche Ladeleistung = Spannung × Strom
   {key:"chgI",    header:null, cmd:"221E1B", formula:"(A*256+B)/5",                           every:8, opt:true},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
@@ -838,6 +972,11 @@ const STD_PIDS = [
   // Energieinhalt (OBDb ID4_HVBAT_KWH, Bytes C,D, ×0,025 kWh) und vom Auto gemeldete Kapazität (OBDb ID4_HVBAT_CAP / WiCAN, Bytes A,B, ×0,05 kWh)
   {key:"energy",  group:"e710",  cmd:"222AB8", formula:"N>=4 ? (C*256+D)*0.025 : null",         every:60, opt:true},
   {key:"capObd",  group:"e710",  cmd:"222AB2", formula:"(A*256+B)*0.05",                        every:300, opt:true},
+  // ---- Seite „Zellen“: BMS-Zusammenfassung (OBDb ID4_HVBAT_CELL_V_MAX/MIN: Bytes A,B /4096 V, Bytes C,D = Zellnummer) ----
+  {key:"cVmax",   page:"cells", group:"bms", cmd:"221E33", formula:"N>=2 ? (A*256+B)/4096 : null", also:{cIdMax:"N>=4 ? C*256+D : null"}, every:3, opt:true},
+  {key:"cVmin",   page:"cells", group:"bms", cmd:"221E34", formula:"N>=2 ? (A*256+B)/4096 : null", also:{cIdMin:"N>=4 ? C*256+D : null"}, every:3, opt:true},
+  // Einzelzellen 221E40 … 221EAB (108 Zellen): Spannung = (A*256+B)/1000 + 1 V. Abfrage in Häppchen, siehe cellStep()
+  {key:"cells",   page:"cells", group:"bms", cell:true, every:1, opt:true},
   // ---- Seite „Temperaturen“: wird nur abgefragt, solange diese Seite offen ist. Alles aus OBDb (ID.4), am ID.7 unbestätigt. ----
   // Akku-Kühlmittel: Austritt = Bytes A,B; Eintritt = Bytes C,D (vorzeichenbehaftet, /64 °C)
   {key:"bOut",    page:"temp", group:"bms", cmd:"22189D", formula:"N>=2 ? ((A*256+B)<<16>>16)/64 : null", also:{bIn:"N>=4 ? ((C*256+D)<<16>>16)/64 : null"}, every:6, opt:true},
@@ -893,6 +1032,12 @@ async function initAndPoll(){
           const cmds = GROUPS[grp] || ["ATSH" + p.header];
           for (const c of cmds) await send(c, 3000);
           curGroup = grp;
+        }
+        if (p.cell){
+          const ok = await cellStep();
+          if (!ok){ p.bo = Math.min(Math.max(1, Math.round(256 / (p.every||1))), (p.bo||1) * 2); p.skip = p.bo; }
+          else { p.bo = 0; got++; }
+          continue;
         }
         const raw = await send(p.cmd);
         if ((p.seen = (p.seen||0) + 1) <= 3 || p.seen % 200 === 0) log(p.cmd + " → " + raw.replace(/[\r\n]+/g," ").trim());
