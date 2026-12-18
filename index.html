@@ -63,8 +63,9 @@
   </section>
 </main>
 
+<pre id="foot" style="position:fixed;left:8px;right:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:10px ui-monospace,Menlo,monospace;color:#7d8da3;pointer-events:none;white-space:pre-wrap;max-height:90px;overflow:hidden"></pre>
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v4</small></h2>
+  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v5</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:#ff8a98;font-weight:600;margin-top:8px"></p>
@@ -100,7 +101,7 @@ const metrics = {            // Rohwerte (null = keine Daten)
 const shown = { speed:0, soc:0, power:0, batTemp:0 };   // geglättete Anzeige
 const $ = id => document.getElementById(id);
 const logEl = $("log");
-function log(s){ logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
+function log(s){ const f = $("foot"); if (f) f.textContent = ((f.textContent + "\n" + s).split("\n").slice(-6).join("\n")); logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
 function setStatus(t, mode){ $("status").textContent = t; $("dot").className = "dot " + (mode||""); }
 
 /* ============ Gauge-Bau (SVG) ============ */
@@ -330,6 +331,7 @@ let polling = false;
 async function initAndPoll(){
   const init = ["ATZ","ATE0","ATL0","ATS0","ATH0","ATAT1","ATSP6"];
   for (const c of init){ const r = await send(c, c === "ATZ" ? 6000 : 3000); log(c + " → " + r.replace(/[\r\n]+/g," ").trim()); }
+  for (const c of ["ATDP","0100","0120","0140"]){ try{ const r = await send(c, 8000); log(c + " → " + r.replace(/[\r\n]+/g," ").trim()); }catch(e){ log(c + " ✗ " + e.message); } }
   const pids = [...STD_PIDS.map(p => ({...p})), ...customPids.map(p => ({...p, fails:0}))];
   const fns = new Map();
   let curHeader = null;
@@ -347,6 +349,7 @@ async function initAndPoll(){
           curHeader = p.header;
         }
         const raw = await send(p.cmd);
+        if ((p.seen = (p.seen||0) + 1) <= 3) log(p.cmd + " → " + raw.replace(/[\r\n]+/g," ").trim());
         const mode = (parseInt(p.cmd.slice(0,2),16) + 0x40).toString(16).toUpperCase().padStart(2,"0");
         const prefix = mode + p.cmd.slice(2);
         const b = parseResp(raw, prefix);
