@@ -302,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v43</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v44</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -344,7 +344,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v43</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v44</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -616,6 +616,8 @@ function analyseCells(vals, load){
   return { vals, dev, med, thr, flagged, min:mn, max:mx, delta:(mx - mn) * 1000, mean:ok.reduce((a, b) => a + b, 0) / ok.length, n:ok.length, load, ts:Date.now() };
 }
 function cellSweepDone(vals){
+  while (vals.length > 12 && vals[vals.length - 1] == null) vals.pop();   // ungültige Endplätze (0x0FFE) abschneiden, z. B. ID.7: 96 Zellen
+  if (vals.length >= 12 && vals.length < cellState.limit) cellState.limit = vals.length;
   const res = analyseCells(vals, Math.abs(metrics.current || 0) > 20);
   if (!res) return;
   cellRes = res;
