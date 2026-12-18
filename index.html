@@ -156,6 +156,7 @@
   .dtc em{font-style:normal;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--mid);color:#3a2c00}
   .dtc em.act{background:var(--bad);color:#fff}
   .dtc small{font-size:12px;color:var(--dim)}
+  .dtc .dd{flex-basis:100%;margin:0;font-size:13px;color:var(--fg,inherit);line-height:1.3}
   @media (max-aspect-ratio: 1/1){ #dtc{grid-template-columns:minmax(0,1fr);padding:0 16px 12px} }
 
   /* ---------- Seite Zellen ---------- */
@@ -295,7 +296,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v32</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v33</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -315,6 +316,7 @@
   </div>
   <div id="log"></div>
   <p style="margin-top:12px;font-size:11px">PID-Definitionen für die MEB-Plattform: <a href="https://github.com/OBDb">OBDb</a> (CC BY-SA 4.0) und <a href="https://github.com/meatpiHQ/wican-fw">WiCAN</a>.</p>
+  <p style="margin-top:6px;font-size:11px">Fehlertexte: genormte SAE-J2012-Codes und Fehlerarten, Übersetzung mit DeepL. Herstellerspezifische VW-Codes haben keine öffentliche Beschreibung.</p>
   <h2 style="margin-top:16px">Wichtig zu wissen</h2>
   <ul>
     <li><b>iPhone/Safari</b> kann weder Bluetooth LE noch WLAN-TCP zu einem ELM327 öffnen. Bluetooth-LE funktioniert in Chrome (Android/PC/Mac) oder im iOS-Browser „Bluefy“.</li>
@@ -324,7 +326,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v32</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v33</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -667,6 +669,15 @@ const DTC_ECUS = [
 let dtcJob = false, dtcBusy = false, dtcMsg = "", dtcRes = null;
 try{ const d = JSON.parse(localStorage.getItem("id7dtc") || "null"); if (d && Array.isArray(d.list) && Number.isFinite(d.ts)) dtcRes = d; }catch(e){}
 const hx = (n, w = 2) => n.toString(16).toUpperCase().padStart(w, "0");
+const DTC_FTB = {"00": "Keine Angaben zum Untertyp", "01": "Allgemeiner elektrischer Fehler", "02": "Allgemeiner Signalausfall", "03": "FM-/PWM-Fehler", "04": "Interner Systemfehler", "05": "Fehler bei der Systemprogrammierung", "06": "Algorithmusbedingter Fehler", "07": "Mechanischer Defekt", "08": "Bus-Signal-/Meldungsfehler", "09": "Ausfall einer Komponente", "11": "Kurzschluss gegen Masse", "12": "Kurzschluss zur Batteriespannung", "13": "Offener Stromkreis", "14": "Kurzschluss gegen Masse oder Unterbrechung", "15": "Kurzschluss zur Batteriespannung oder Unterbrechung", "16": "Spannung unterhalb des Schwellenwerts", "17": "Spannung über dem Schwellenwert", "18": "Strom unterhalb des Schwellenwerts", "19": "Strom über dem Schwellenwert", "1A": "Widerstand unterhalb des Schwellenwerts", "1B": "Widerstand oberhalb des Schwellenwerts", "1C": "Spannung außerhalb des zulässigen Bereichs", "1D": "Strom außerhalb des zulässigen Bereichs", "1E": "Widerstand außerhalb des zulässigen Bereichs", "1F": "Zeitweise auftretender Fehler: tritt nur gelegentlich auf", "21": "Signalamplitude unterhalb des Mindestwerts", "22": "Signalamplitude über dem Maximum", "23": "Signal bleibt auf „Low“ stehen", "24": "Signal bleibt auf „High“ stehen", "25": "Fehler bei der Signalform / Wellenform", "26": "Änderungsrate des Signals unterhalb des Schwellenwerts", "27": "Änderungsrate des Signals über dem Schwellenwert", "28": "Signalversatz außerhalb des zulässigen Bereichs", "29": "Ungültiges Signal", "2F": "Unregelmäßiges Signal", "31": "Kein Signal", "36": "Signalfrequenz zu niedrig", "37": "Signalfrequenz zu hoch", "38": "Falsche Signalfrequenz", "41": "Allgemeiner Prüfsummenfehler", "42": "Allgemeiner Speicherfehler", "44": "Datenspeicherfehler", "45": "Programmspeicherfehler", "46": "Fehler bei der Kalibrierung oder im Parameterspeicher", "47": "Ausfall des Watchdog- bzw. Sicherheitsprozessors", "49": "Interner Elektronikfehler", "4A": "Falsche Komponente installiert", "4B": "Übertemperatur", "51": "Nicht programmiert", "52": "Nicht aktiviert", "53": "Deaktiviert", "54": "Kalibrierung fehlt", "55": "Nicht konfiguriert", "61": "Fehler bei der Signalberechnung", "62": "Fehler beim Signalvergleich", "63": "Zeitlimit für den Schutz überschritten", "64": "Fehler bei der Signalplausibilitätsprüfung", "65": "Zu wenige Signalübergänge", "66": "Zu viele Signalwechsel", "71": "Stellantrieb klemmt", "72": "Stellantrieb in geöffneter Position blockiert", "73": "Stellantrieb in geschlossener Position blockiert", "74": "Durchrutschen des Stellantriebs", "75": "Notfallposition nicht erreichbar", "76": "Falsche Einbaulage", "77": "Die angeforderte Position ist nicht erreichbar", "78": "Falsche Ausrichtung oder Einstellung", "79": "Ausfall der mechanischen Verbindung", "81": "Ungültige Seriendaten empfangen", "82": "Fehlerhafter Nachrichtenzähler (Aktivitätszähler)", "84": "Signal unterhalb des zulässigen Bereichs", "85": "Signal außerhalb des zulässigen Bereichs", "87": "Fehlende Nachricht", "88": "Bus ausgeschaltet (Bus-off)"};
+const DTC_TXT = {"P0A0D": "Hochspannungssystem-Verriegelungsschaltung niedrig", "P0A0E": "Hochspannungssystem-Verriegelungsschaltung hoch", "P0A1F": "Batterie-Energiesteuerungsmodul", "P0A1B": "Antriebsmotor-Steuermodul A", "P0A3F": "Schaltung für den Positionssensor des Antriebsmotors A", "P0A78": "Leistung des Antriebsmotor-Wechselrichters", "P0A7F": "Hochspannungsbatterie: Alterung / Kapazitätsverlust", "P0A80": "Hochspannungsbatterie: muss ausgetauscht werden", "P0A93": "Leistung des Wechselrichter-Kühlsystems", "P0A94": "Leistung des DC/DC-Wandlers", "P0A95": "Hochspannungssicherung", "P0A9C": "Temperatursensor A der Hybrid-/EV-Batterie: unplausibler Wert", "P0A9D": "Temperatursensor für Hybrid-/EV-Batterien – Eine Schaltung: Spannung zu niedrig", "P0A9E": "Temperatursensor für Hybrid-/EV-Batterien – Eine Schaltung: Spannung zu hoch", "P0AA1": "Hochspannungsbatterie: Positiver Schütz klemmt in geschlossener Stellung", "P0AA4": "Hochspannungsbatterie: Minus-Schütz klemmt in geschlossener Stellung", "P0AA6": "Hochspannungsbatterie: Isolationsfehler", "P0AFA": "Hochspannungsbatterie: Systemspannung zu niedrig", "P0AFB": "Hochspannungsbatterie: Systemspannung zu hoch", "P0562": "Systemspannung zu niedrig", "P0563": "Systemspannung zu hoch", "U0001": "Hochgeschwindigkeits-CAN-Kommunikationsbus", "U0073": "Kommunikationsbus A des Steuermoduls ausgeschaltet", "U0100": "Kommunikationsausfall mit dem Motor-/Antriebsstrang-Steuergerät", "U0101": "Kommunikation mit dem Getriebesteuergerät unterbrochen", "U0110": "Kommunikationsausfall mit dem Antriebsmotor-Steuermodul A", "U0111": "Kommunikationsausfall mit dem Batterie-Energiesteuermodul A", "U0121": "Kommunikation mit dem ABS-Steuergerät unterbrochen", "U0128": "Kommunikationsausfall mit dem Steuergerät der Feststellbremse", "U0140": "Kommunikation mit dem Karosseriesteuergerät unterbrochen", "U0155": "Kommunikationsausfall mit dem Kombiinstrument", "U0164": "Kommunikation mit dem HLK-Steuermodul unterbrochen", "U0167": "Kommunikationsausfall mit dem Steuergerät der Wegfahrsperre", "U0293": "Kommunikationsausfall mit dem Steuergerät des Hybridantriebs", "C0035": "Schaltung des Geschwindigkeitssensors am linken Vorderrad", "C0040": "Schaltkreis des Drehzahlsensors am rechten Vorderrad", "C0045": "Schaltung des Drehzahlsensors am linken Hinterrad", "C0050": "Schaltkreis des Geschwindigkeitssensors am rechten Hinterrad"};
+function dtcInfo(code){
+  const m = /^([PCBU][0-3][0-9A-F]{3})-([0-9A-F]{2})$/.exec(code);
+  if (!m) return "";
+  const base = DTC_TXT[m[1]], f = DTC_FTB[m[2]];
+  if (base) return base + (f ? " \u2013 " + f : "");
+  return (f ? "Fehlerart: " + f + ". " : "") + "Bauteil nicht in der Liste (herstellerspezifischer Code).";
+}
 function decodeDtc(b0, b1, b2){
   const sae = "PCBU"[b0 >> 6] + ((b0 >> 4) & 3) + hx(b0 & 15, 1) + hx(b1);
   return { code: sae + "-" + hx(b2), hex: "0x" + hx(b0) + hx(b1) + hx(b2) };
@@ -738,7 +749,7 @@ function renderDtc(){
       const st = e.state === "ok" ? (e.items.length ? "" : "keine Fehler") : e.state === "nr" ? "Abfrage nicht unterstützt" : "keine Antwort";
       return '<div class="ecu"><div class="eh"><span>' + esc(e.name) + "</span><small>0x" + esc(e.addr) + "</small></div>" +
         (st ? '<div class="es">' + st + "</div>" : "") +
-        (e.state === "ok" ? e.items.map(x => '<div class="dtc"><b>' + esc(x.code) + "</b><em" + (x.act ? ' class="act"' : "") + ">" + esc(x.t) + "</em><small>" + esc(x.hex) + "</small></div>").join("") : "") + "</div>";
+        (e.state === "ok" ? e.items.map(x => '<div class="dtc"><b>' + esc(x.code) + "</b><em" + (x.act ? ' class="act"' : "") + ">" + esc(x.t) + "</em><small>" + esc(x.hex) + "</small>" + (dtcInfo(x.code) ? "<p class=\"dd\">" + esc(dtcInfo(x.code)) + "</p>" : "") + "</div>").join("") : "") + "</div>";
     }).join("");
 }
 
