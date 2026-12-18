@@ -63,9 +63,8 @@
   </section>
 </main>
 
-<pre id="foot" style="position:fixed;left:8px;right:8px;bottom:calc(6px + env(safe-area-inset-bottom));font:10px ui-monospace,Menlo,monospace;color:#7d8da3;pointer-events:none;white-space:pre-wrap;max-height:90px;overflow:hidden"></pre>
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v7</small></h2>
+  <h2>Verbindung <small style="color:#6b7a90;font-weight:400">v8</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:#ff8a98;font-weight:600;margin-top:8px"></p>
@@ -102,7 +101,7 @@ const metrics = {            // Rohwerte (null = keine Daten)
 const shown = { speed:0, soc:0, power:0, batTemp:0 };   // geglättete Anzeige
 const $ = id => document.getElementById(id);
 const logEl = $("log");
-function log(s){ const f = $("foot"); if (f) f.textContent = ((f.textContent + "\n" + s).split("\n").slice(-6).join("\n")); logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
+function log(s){ logEl.textContent = (logEl.textContent + "\n" + s).split("\n").slice(-40).join("\n"); logEl.scrollTop = 1e9; }
 function setStatus(t, mode){ $("status").textContent = t; $("dot").className = "dot " + (mode||""); }
 
 /* ============ Gauge-Bau (SVG) ============ */
