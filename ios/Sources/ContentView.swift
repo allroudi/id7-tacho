@@ -30,7 +30,7 @@ struct ContentView: View {
         }
         .onChange(of: tab) { _, _ in updateVisible() }
         .onChange(of: batSeg) { _, _ in updateVisible() }
-        .confirmationDialog("Ladestand niedrig", isPresented: $obd.askChargeApp, titleVisibility: .visible) {
+        .alert("Ladestand niedrig", isPresented: $obd.askChargeApp) {
             Button("Lade-App öffnen") { obd.openChargeApp() }
             Button("Nicht jetzt", role: .cancel) {}
         } message: { Text("Spitzenlader öffnen und Ladestationen anzeigen?") }
