@@ -406,10 +406,20 @@ struct DashboardView: View {
 
     private var statusDot: Color { obd.status.contains("✓") ? Color.green : Color.orange }
 
+    @ViewBuilder private var lowBadge: some View {
+        if let l = obd.lowSocLevel {
+            Label("Ladestand niedrig", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption.weight(.bold)).foregroundStyle(.black)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(l <= 10 ? Color.red : Color.orange))
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 6) {
             Circle().fill(statusDot).frame(width: 8, height: 8)
             Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+            lowBadge
             Spacer()
             Button { focus.toggle() } label: { Image(systemName: focus ? "square.grid.2x2" : "scope").font(.title3) }
         }
@@ -487,6 +497,7 @@ struct DashboardView: View {
             HStack(spacing: 8) {
                 menu
                 Circle().fill(statusDot).frame(width: 8, height: 8)
+                lowBadge
             }
             .padding(.leading, 14).padding(.top, 10)
         }
@@ -515,6 +526,7 @@ struct DashboardView: View {
                 menu
                 Circle().fill(statusDot).frame(width: 8, height: 8)
                 Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                lowBadge
             }
             .frame(maxWidth: s.width * 0.50 - 10, alignment: .leading)
             .padding(.leading, 14).padding(.top, 10)
@@ -646,6 +658,9 @@ struct ConnectionView: View {
         @EnvironmentObject var obd: OBDSession
         @AppStorage("id7night") private var nightSetting = 0
         @AppStorage("id7focus") private var focusSetting = false
+        @AppStorage("id7warn") private var warnOn = true
+        @AppStorage("id7warn1") private var warn1 = 20
+        @AppStorage("id7warn2") private var warn2 = 10
         var body: some View {
             NavigationStack {
                 List {
@@ -664,6 +679,15 @@ struct ConnectionView: View {
                     }
                     Section("Labor") {
                         NavigationLink("Wertesuche & Mitschnitt") { LabView() }
+                    }
+                    Section("Warnung") {
+                        Toggle("Warnung bei niedrigem Ladestand", isOn: $warnOn)
+                            .onChange(of: warnOn) { _, on in if on { OBDSession.requestNotificationPermission() } }
+                        if warnOn {
+                            Stepper("Erste Warnung bei \(warn1) %", value: $warn1, in: 5...50, step: 5)
+                            Stepper("Zweite Warnung bei \(warn2) %", value: $warn2, in: 0...30, step: 5)
+                        }
+                        Text("Ein Hinweis erscheint auf der Anzeige und – wenn die App im Hintergrund ist – als Mitteilung (dafür Mitteilungen erlauben). Während des Ladens und kurz danach bleibt es still.").font(.footnote)
                     }
                     Section("Darstellung") {
                         Picker("Nachtmodus", selection: $nightSetting) { Text("Auto").tag(0); Text("Aus").tag(1); Text("An").tag(2) }.pickerStyle(.segmented)

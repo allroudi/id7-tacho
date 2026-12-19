@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import UIKit
+import UserNotifications
 
 /// ELM327-Protokoll und Abfrageschleife für den VW ID.7 (MEB). Nur lesend:
 /// gesendet werden ausschließlich AT-Einstellbefehle und UDS-Dienst 22 (ReadDataByIdentifier).
@@ -180,6 +181,36 @@ final class OBDSession: ObservableObject {
     }()
     func resetChargeLearning() { chargeLearner = ChargeLearner(); UserDefaults.standard.removeObject(forKey: "id7chg") }
     private var chargeSamples = 0
+
+    // MARK: Warnung bei niedrigem Ladestand
+    /// Stufe, ab der gewarnt wird (aktive Warnung), nil = keine
+    @Published private(set) var lowSocLevel: Int?
+    private var warned: Set<Int> = []
+    static func warnLevels() -> [Int] {
+        let d = UserDefaults.standard
+        guard d.object(forKey: "id7warn") == nil || d.bool(forKey: "id7warn") else { return [] }
+        let a = d.object(forKey: "id7warn1") as? Int ?? 20, b = d.object(forKey: "id7warn2") as? Int ?? 10
+        return Array(Set([a, b])).filter { $0 > 0 }.sorted(by: >)
+    }
+    static func requestNotificationPermission() { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+    private func checkLowSoc() {
+        let levels = Self.warnLevels()
+        guard let s = soc, !levels.isEmpty else { lowSocLevel = nil; return }
+        if charging { warned = []; lowSocLevel = nil; return }
+        let crossed = levels.filter { s <= Double($0) }
+        lowSocLevel = crossed.min()
+        for l in levels where s >= Double(l) + 3 { warned.remove(l) }
+        guard let l = crossed.min(), !warned.contains(l) else { return }
+        warned.formUnion(crossed)
+        let body = "\(fmt(s, 0)) %" + (rangeKm.map { " · Reichweite ca. \(fmt($0, 0)) km" } ?? "")
+        if UIApplication.shared.applicationState == .active {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        } else {
+            let c = UNMutableNotificationContent(); c.title = "Ladestand niedrig"; c.body = body; c.sound = .default
+            c.interruptionLevel = .timeSensitive
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "lowsoc\(l)", content: c, trigger: nil))
+        }
+    }
     private func learnCharge() {
         guard charging, let p = power, let s = soc, let t = batTemp, -p >= 25 else { return }
         chargeLearner.record(soc: s, temp: t, kW: -p)
@@ -234,6 +265,7 @@ final class OBDSession: ObservableObject {
         pushLive()
         tripTick()
         learnCharge()
+        checkLowSoc()
         if saveCount % 10 == 0 { saveTrip() }
         locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
         locator.housekeeping()

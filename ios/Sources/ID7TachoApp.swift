@@ -9,7 +9,7 @@ struct ID7TachoApp: App {
             ContentView()
                 .environmentObject(obd)
                 .preferredColorScheme(.dark)
-                .onAppear { UIApplication.shared.isIdleTimerDisabled = true }   // Display bleibt an (Halterung an der Scheibe)
+                .onAppear { UIApplication.shared.isIdleTimerDisabled = true; if !OBDSession.warnLevels().isEmpty { OBDSession.requestNotificationPermission() } }   // Display bleibt an (Halterung an der Scheibe)
         }
     }
 }
