@@ -168,8 +168,23 @@ final class OBDSession: ObservableObject {
     /// Der echte Wert der Infotainment-Anzeige ist per OBD nicht lesbar. Nur wenn die Temperatur frisch ist und nicht gerade geladen wird.
     var fastChargeEstimate: Int? {
         guard let t = batTemp, !charging else { return nil }
-        let k = 57 + 2.8 * (t - 5) - (soc.map { 1.6 * ($0 - 44) } ?? 0)
-        return Int(max(15, min(130, k)).rounded())
+        let s = soc ?? 44
+        let k = Self.chargePrior(soc: s, temp: t) + chargeLearner.correction(soc: s, temp: t, prior: { Self.chargePrior(soc: $0, temp: $1) })
+        return Int(max(15, min(200, k)).rounded())
+    }
+    /// Grundformel (nur bei ca. 5–9 °C und 42–48 % kalibriert); wird durch gelernte Ladepunkte korrigiert
+    nonisolated static func chargePrior(soc: Double, temp: Double) -> Double { max(15, min(130, 57 + 2.8 * (temp - 5) - 1.6 * (soc - 44))) }
+    @Published private(set) var chargeLearner: ChargeLearner = {
+        if let d = UserDefaults.standard.data(forKey: "id7chg"), let l = try? JSONDecoder().decode(ChargeLearner.self, from: d) { return l }
+        return ChargeLearner()
+    }()
+    func resetChargeLearning() { chargeLearner = ChargeLearner(); UserDefaults.standard.removeObject(forKey: "id7chg") }
+    private var chargeSamples = 0
+    private func learnCharge() {
+        guard charging, let p = power, let s = soc, let t = batTemp, -p >= 25 else { return }
+        chargeLearner.record(soc: s, temp: t, kW: -p)
+        chargeSamples += 1
+        if chargeSamples % 30 == 0, let d = try? JSONEncoder().encode(chargeLearner) { UserDefaults.standard.set(d, forKey: "id7chg") }
     }
     /// Aktueller Energieinhalt des Akkus in kWh (vom Auto gemeldet)
     var energyKWh: Double? { val("energy", maxAge: 600).flatMap { (0...130).contains($0) ? $0 : nil } }
@@ -218,6 +233,7 @@ final class OBDSession: ObservableObject {
     private func tick() {
         pushLive()
         tripTick()
+        learnCharge()
         if saveCount % 10 == 0 { saveTrip() }
         locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
         locator.housekeeping()

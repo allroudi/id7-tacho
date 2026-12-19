@@ -139,3 +139,34 @@ extension EcoModel {
         return EcoState(vopt: best, eff: effNow, green: green, yellow: yellow, costOpt: bc, costNow: costNow, hint: hint)
     }
 }
+
+/// Lernt die tatsächliche Gleichstrom-Ladeleistung des Autos je Ladestand/Akkutemperatur (Maximum je Feld) und korrigiert damit die Schätzung.
+struct ChargeLearner: Codable {
+    struct Bin: Codable { var soc: Double; var temp: Double; var kW: Double; var n: Int }
+    var bins: [String: Bin] = [:]
+
+    var points: Int { bins.values.filter { $0.n >= 10 }.count }
+
+    mutating func record(soc: Double, temp: Double, kW: Double) {
+        guard kW >= 25, kW <= 250, (0...100).contains(soc), (-30...70).contains(temp) else { return }   // nur Gleichstrom-Laden
+        let key = "\(Int(soc / 5))_\(Int((temp / 5).rounded(.down)))"
+        var b = bins[key] ?? Bin(soc: Double(Int(soc / 5)) * 5 + 2.5, temp: (temp / 5).rounded(.down) * 5 + 2.5, kW: 0, n: 0)
+        b.n += 1
+        b.kW = b.n == 1 ? kW : max(b.kW, kW)
+        bins[key] = b
+    }
+
+    /// Korrektur in kW zur Grundschätzung `prior` und ihr Gewicht (0…1)
+    func correction(soc: Double, temp: Double, prior: (Double, Double) -> Double) -> Double {
+        var sw = 0.0, sr = 0.0
+        for b in bins.values where b.n >= 10 {
+            let ds = (soc - b.soc) / 7, dt = (temp - b.temp) / 6
+            let w = exp(-(ds * ds + dt * dt) / 2)
+            if w < 0.05 { continue }
+            let p = prior(b.soc, b.temp)
+            let r = max(-0.6 * p, min(0.6 * p, b.kW - p))
+            sw += w; sr += w * r
+        }
+        return sw > 0 ? sr / sw * (sw / (sw + 1)) : 0
+    }
+}

@@ -765,6 +765,11 @@ struct LabView: View {
                 ForEach(Array(obd.scanResults.enumerated()), id: \.offset) { _, r in Text(r).font(.system(.footnote, design: .monospaced)).textSelection(.enabled) }
                 if !obd.scanResults.isEmpty { Button("Treffer kopieren") { UIPasteboard.general.string = obd.scanResults.joined(separator: "\n") } }
             }
+            Section("Schnellladeschätzung") {
+                Text("Beim Gleichstrom-Laden (ab 25 kW) lernt die App die echte Ladeleistung je Ladestand und Akkutemperatur und korrigiert damit die Schätzung „max. Ladeleistung ≈“. Je mehr Ladevorgänge, desto besser. Ein schwacher Lader (z. B. 50 kW) kann die Schätzung nach unten ziehen.").font(.footnote).foregroundStyle(.secondary)
+                LabeledContent("Gelernte Messpunkte", value: "\(obd.chargeLearner.points)")
+                if obd.chargeLearner.points > 0 { Button("Gelerntes zurücksetzen", role: .destructive) { obd.resetChargeLearning() } }
+            }
             Section("Mitschnitt") {
                 Text("Schreibt in festem Takt eine Zeile mit Tempo, Ladestand, Leistung, Batterietemperatur und den gewählten Kennungen. Läuft auch während der Fahrt, ist aber nur lesend.").font(.footnote).foregroundStyle(.secondary)
                 Picker("Steuergerät", selection: $tGroup) { ForEach(["bms", "e710", "drive", "hvac"], id: \.self) { Text($0).tag($0) } }
