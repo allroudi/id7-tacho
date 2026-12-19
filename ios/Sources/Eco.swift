@@ -89,3 +89,52 @@ struct RoadDetector {
         UserDefaults.standard.set(manual?.rawValue ?? "", forKey: "id7road")
     }
 }
+
+// MARK: Eco-Zustand für die Anzeige
+
+extension Road {
+    var short: String { switch self { case .stadt: return "Stadt"; case .land: return "Landstraße"; case .bahn: return "Autobahn" } }
+    var icon: String { switch self { case .stadt: return "building.2.fill"; case .land: return "tree.fill"; case .bahn: return "road.lanes" } }
+    /// Sichtbarer Bereich der Skala in km/h
+    var window: ClosedRange<Double> { switch self { case .stadt: return 0...80; case .land: return 30...130; case .bahn: return 60...170 } }
+}
+
+enum EcoHint: Equatable { case idle, ok, slower(Int), faster(Int) }
+
+struct EcoState {
+    let vopt: Int
+    let eff: Int?
+    let green: ClosedRange<Int>      // Effizienz ≥ 92 %
+    let yellow: ClosedRange<Int>     // Effizienz ≥ 80 %
+    let costOpt: Double              // kWh/100 km beim Eco-Tempo
+    let costNow: Double?             // kWh/100 km laut Modell beim aktuellen Tempo
+    let hint: EcoHint
+}
+
+extension EcoModel {
+    func state(road: Road, speed: Double?) -> EcoState {
+        let m = coeffs                                            // Kleinste-Quadrate-Lösung nur einmal pro Aufruf
+        func c(_ v: Double) -> Double { 100 * (m.a * v + m.c * v * v * v + m.p) / v }
+        var best = road.range.lowerBound, bc = Double.infinity
+        for x in road.range { let k = c(Double(x)); if k < bc { bc = k; best = x } }
+        func eff(_ v: Double) -> Double { min(100, bc / c(v) * 100) }
+        let lo = max(5, Int(road.window.lowerBound)), hi = Int(road.window.upperBound)
+        func zone(_ limit: Double) -> ClosedRange<Int> {
+            var a = best, b = best
+            while b + 1 <= hi && eff(Double(b + 1)) >= limit { b += 1 }
+            while a - 1 >= lo && eff(Double(a - 1)) >= limit { a -= 1 }
+            return a...b
+        }
+        let green = zone(92), yellow = zone(80)
+        var effNow: Int? = nil, costNow: Double? = nil
+        var hint = EcoHint.idle
+        if let v = speed, v >= 20 {
+            effNow = Int(eff(v).rounded()); costNow = c(v)
+            func r5(_ x: Double) -> Int { max(5, Int((x / 5).rounded(.up)) * 5) }
+            if v > Double(green.upperBound) + 1 { hint = .slower(r5(v - Double(green.upperBound))) }
+            else if v < Double(green.lowerBound) - 1 { hint = road == .stadt ? .ok : .faster(r5(Double(green.lowerBound) - v)) }   // in der Stadt kein „schneller“
+            else { hint = .ok }
+        }
+        return EcoState(vopt: best, eff: effNow, green: green, yellow: yellow, costOpt: bc, costNow: costNow, hint: hint)
+    }
+}

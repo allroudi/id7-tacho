@@ -16,177 +16,408 @@ struct ContentView: View {
     }
 }
 
-// MARK: Digitale Anzeige
+// MARK: Anzeige – Beschriftungen nach der VW-ID.-Software (an einer Stelle, damit sie leicht angepasst werden können)
 
-struct Tile: View {
-    let title: String, value: String, unit: String
-    var color: Color = .white
-    var body: some View {
-        VStack(spacing: 2) {
-            Text(title).font(.footnote).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
-                .minimumScaleFactor(0.4).lineLimit(1).foregroundStyle(color)
-            Text(unit).font(.footnote).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.07)))
+enum VW {
+    static let soc = "Ladestand"
+    static let range = "Reichweite"
+    static let battery = "Hochvoltbatterie"
+    static let batteryShort = "Batterie"
+    static let energy = "Energieinhalt"
+    static let temp = "Batterietemperatur"
+    static let tempShort = "Batt.-Temp."
+    static let power = "Leistung"
+    static let regen = "Rekuperation"
+    static let charging = "Ladeleistung"
+    static let chargingIdle = "Ladevorgang aktiv"
+    static let chargingIdleShort = "Lädt"
+    static let maxCharge = "max. Ladeleistung ≈"
+    static let consumption = "Verbrauch"
+    static let efficiency = "Effizienz"
+    static let ecoSpeed = "Eco-Tempo"
+    static let slower = "Tempo reduzieren"
+    static let faster = "Tempo erhöhen"
+    static let ideal = "Effizient"
+}
+
+/// Zahl mit deutschem Dezimalkomma; nil → „–“
+func fmt(_ v: Double?, _ d: Int = 0) -> String {
+    guard let v = v, v.isFinite else { return "–" }
+    return String(format: "%.\(d)f", v).replacingOccurrences(of: ".", with: ",")
+}
+
+extension View {
+    func card(_ border: Color = .clear) -> some View {
+        self.padding(12)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(border, lineWidth: 2))
     }
 }
+
+struct CardLabel: View {
+    let text: String
+    init(_ t: String) { text = t }
+    var body: some View {
+        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1).minimumScaleFactor(0.7)
+    }
+}
+
+struct BigValue: View {
+    let text: String
+    var color: Color = .white
+    var size: CGFloat = 50
+    var body: some View {
+        Text(text).font(.system(size: size, weight: .bold, design: .rounded)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(color)
+    }
+}
+
+private func bandColor(_ eff: Int?) -> Color {
+    guard let e = eff else { return Color.white }
+    return e >= 92 ? Color.green : e >= 80 ? Color.yellow : Color.red
+}
+private func bandIcon(_ eff: Int?) -> String {
+    guard let e = eff else { return "circle" }
+    return e >= 92 ? "checkmark.circle.fill" : e >= 80 ? "exclamationmark.circle.fill" : "xmark.circle.fill"
+}
+
+// MARK: Geschwindigkeit
+
+struct SpeedView: View {
+    let speed: Double?
+    var body: some View {
+        GeometryReader { g in
+            let fs = min(g.size.height * 0.92, g.size.width / 1.95)
+            ZStack(alignment: .bottomTrailing) {
+                Text(speed.map { String(Int($0)) } ?? "–")
+                    .font(.system(size: fs, weight: .heavy, design: .rounded)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .foregroundStyle(speed == nil ? Color.white.opacity(0.25) : Color.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("km/h").font(.title3.weight(.semibold)).foregroundStyle(Color.secondary)
+            }
+        }
+    }
+}
+
+// MARK: Leistung / Rekuperation / Laden
+
+struct PowerBar: View {
+    let p: Double?
+    var body: some View {
+        GeometryReader { g in
+            let half = g.size.width / 2
+            let v = p ?? 0
+            let left = CGFloat(min(1, max(0, -v) / 80)) * half
+            let right = CGFloat(min(1, max(0, v) / 150)) * half
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.12))
+                Capsule().fill(Color.green).frame(width: left).offset(x: half - left)
+                Capsule().fill(v > 60 ? Color.orange : Color.white).frame(width: right).offset(x: half)
+                Rectangle().fill(Color.white.opacity(0.6)).frame(width: 2).offset(x: half - 1)
+            }
+        }
+        .frame(height: 10)
+        .animation(.easeOut(duration: 0.5), value: p)
+    }
+}
+
+struct PowerCard: View {
+    @EnvironmentObject var obd: OBDSession
+    var body: some View {
+        let p = obd.power
+        let regen = (p ?? 0) < -0.5
+        let title = obd.charging ? VW.charging : regen ? VW.regen : VW.power
+        let shown = (regen || obd.charging) ? p.map { -$0 } : p
+        let digits = (shown.map { abs($0) >= 100 } ?? false) ? 0 : 1
+        VStack(spacing: 6) {
+            CardLabel(title)
+            Spacer(minLength: 0)
+            BigValue(text: fmt(shown, digits), color: (regen || obd.charging) ? Color.green : Color.white, size: 52)
+            Text("kW").font(.subheadline).foregroundStyle(Color.secondary)
+            Spacer(minLength: 0)
+            PowerBar(p: p)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .card()
+    }
+}
+
+// MARK: Hochvoltbatterie
+
+struct AkkuCard: View {
+    @EnvironmentObject var obd: OBDSession
+    private var col: Color { guard let s = obd.soc else { return Color.white }; return s < 15 ? Color.red : s < 30 ? Color.orange : Color.green }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ViewThatFits(in: .horizontal) { CardLabel(VW.battery); CardLabel(VW.batteryShort) }
+            HStack(alignment: .top) {
+                VStack(spacing: 0) { CardLabel(VW.soc); BigValue(text: fmt(obd.soc) + " %", color: col, size: 40) }.frame(maxWidth: .infinity)
+                VStack(spacing: 0) { CardLabel(VW.range); BigValue(text: fmt(obd.rangeKm) + " km", size: 40) }.frame(maxWidth: .infinity)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(col).frame(width: g.size.width * CGFloat(min(1, max(0, (obd.soc ?? 0) / 100))))
+                }
+            }
+            .frame(height: 8)
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                Text(longLine).lineLimit(1)
+                Text(shortLine).lineLimit(1)
+            }
+            .font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(Color.white.opacity(0.85))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .card()
+    }
+
+    private var base: String { fmt(obd.energyKWh, 1) + " kWh · " + fmt(obd.batTemp, 1) + " °C" }
+    private var longLine: String {
+        var s = base
+        if !obd.charging, let fc = obd.fastChargeEstimate { s += " · " + VW.maxCharge + " " + String(fc) + " kW" }
+        return s
+    }
+    private var shortLine: String { fmt(obd.energyKWh, 1) + " kWh · " + fmt(obd.batTemp, 0) + "°" }
+}
+
+// MARK: Effizienz / Eco-Tempo
+
+struct Triangle: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY)); p.addLine(to: CGPoint(x: r.midX, y: r.maxY)); p.closeSubpath()
+        return p
+    }
+}
+
+/// Skala wie bei einem Tuner: Streifen = Bereiche der Effizienz, Strich = Eco-Tempo, Pfeil = aktuelles Tempo
+struct EcoScale: View {
+    let window: ClosedRange<Double>
+    let green: ClosedRange<Int>
+    let yellow: ClosedRange<Int>
+    let vopt: Int
+    let speed: Double?
+
+    private func px(_ v: Double, _ w: CGFloat) -> CGFloat {
+        w * CGFloat(min(1, max(0, (v - window.lowerBound) / (window.upperBound - window.lowerBound))))
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width
+            ZStack(alignment: .topLeading) {
+                Canvas { ctx, size in
+                    let y: CGFloat = 14, h: CGFloat = 10
+                    func band(_ a: Double, _ b: Double, _ c: Color) {
+                        let x0 = px(a, size.width), x1 = px(b, size.width)
+                        ctx.fill(Path(roundedRect: CGRect(x: x0, y: y, width: max(3, x1 - x0), height: h), cornerRadius: 5), with: .color(c))
+                    }
+                    band(window.lowerBound, window.upperBound, Color.red.opacity(0.55))
+                    band(Double(yellow.lowerBound), Double(yellow.upperBound), Color.yellow)
+                    band(Double(green.lowerBound), Double(green.upperBound), Color.green)
+                    var t = (window.lowerBound / 10).rounded(.up) * 10
+                    while t <= window.upperBound {
+                        let x = px(t, size.width)
+                        ctx.fill(Path(CGRect(x: x - 0.5, y: y + h + 1, width: 1, height: 4)), with: .color(Color.white.opacity(0.4)))
+                        if Int(t) % 20 == 0 {
+                            ctx.draw(Text(String(Int(t))).font(.system(size: 11)).foregroundColor(Color.white.opacity(0.6)), at: CGPoint(x: x, y: y + h + 13))
+                        }
+                        t += 10
+                    }
+                    ctx.fill(Path(CGRect(x: px(Double(vopt), size.width) - 1, y: y - 5, width: 2, height: h + 10)), with: .color(Color.white))
+                }
+                if let v = speed {
+                    let x = px(v, w)
+                    Triangle().fill(Color.white).frame(width: 14, height: 10).offset(x: x - 7, y: 0)
+                    Capsule().fill(Color.white).frame(width: 4, height: 28).offset(x: x - 2, y: 6)
+                }
+            }
+            .animation(.easeInOut(duration: 0.9), value: speed)
+        }
+        .frame(height: 44)
+    }
+}
+
+struct HintLabel: View {
+    let symbol: String, big: String, word: String
+    let color: Color
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 38, weight: .bold)).foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 0) {
+                BigValue(text: big, color: color, size: 50)
+                Text(word).font(.headline).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.6)
+            }
+        }
+    }
+}
+
+struct EcoCard: View {
+    @EnvironmentObject var obd: OBDSession
+    let compact: Bool
+
+    var body: some View {
+        let st = obd.ecoState
+        let road = obd.road.current
+        let idle = st.hint == .idle
+        let col = bandColor(st.eff)
+        VStack(spacing: 6) {
+            header(st, road)
+            main(st, idle: idle, col: col)
+                .frame(maxHeight: .infinity)
+            EcoScale(window: road.window, green: st.green, yellow: st.yellow, vopt: st.vopt, speed: idle ? nil : obd.speed)
+                .opacity(idle ? 0.5 : 1)
+            if !compact { footer(st) }
+        }
+        .card(idle ? Color.clear : col)
+        .contentShape(Rectangle())
+        .onTapGesture { obd.cycleRoad() }                    // automatisch → Stadt → Landstraße → Autobahn
+        .sensoryFeedback(.selection, trigger: obd.road.manual)
+        .animation(.easeInOut(duration: 0.3), value: st.eff.map { $0 >= 92 ? 0 : $0 >= 80 ? 1 : 2 })
+    }
+
+    private var badgeText: String { obd.road.manual != nil ? "MANUELL" : obd.road.viaGPS ? "GPS" : "AUTO" }
+
+    private func header(_ st: EcoState, _ road: Road) -> some View {
+        HStack {
+            HStack(spacing: 5) {
+                Image(systemName: road.icon)
+                Text(road.short).lineLimit(1).minimumScaleFactor(0.7)
+                Text(badgeText).font(.caption2.bold()).padding(.horizontal, 5).background(Capsule().fill(Color.white.opacity(0.15)))
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(Color.white.opacity(0.12)))
+            Spacer(minLength: 4)
+            if let e = st.eff {
+                HStack(spacing: 4) {
+                    Image(systemName: bandIcon(e))
+                    Text(VW.efficiency).font(.caption.weight(.semibold)).lineLimit(1)
+                    Text("\(e) %").font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit()
+                }
+                .foregroundStyle(bandColor(e))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func main(_ st: EcoState, idle: Bool, col: Color) -> some View {
+        HStack {
+            if idle {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(idleReason).font(.title3.weight(.semibold)).foregroundStyle(Color.white.opacity(0.55)).lineLimit(1).minimumScaleFactor(0.6)
+                }
+            } else {
+                switch st.hint {
+                case .slower(let d): HintLabel(symbol: "arrow.down", big: "−\(d)", word: VW.slower, color: col)
+                case .faster(let d): HintLabel(symbol: "arrow.up", big: "+\(d)", word: VW.faster, color: col)
+                default: HintLabel(symbol: "checkmark", big: VW.ideal, word: "", color: col)
+                }
+            }
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 0) {
+                CardLabel(VW.ecoSpeed)
+                BigValue(text: "\(st.vopt)", color: idle ? Color.white.opacity(0.55) : Color.white, size: 40)
+                Text("km/h").font(.caption).foregroundStyle(Color.secondary)
+            }
+        }
+    }
+
+    private var idleReason: String {
+        if obd.charging { return VW.chargingIdle }
+        if let s = obd.speed, s < 1 { return "Stillstand" }
+        return "Eco ab 20 km/h"
+    }
+
+    private func footer(_ st: EcoState) -> some View {
+        let now: Double? = obd.consNow.map { max(-99, min(99, $0)) }
+        let regen = (now ?? 0) < 0
+        let nowS = now == nil ? "–" : regen ? "Rekuperation" : fmt(now, 1)
+        let extra = obd.ecoExtraKm.map { " · +\($0) km" } ?? ""
+        return ViewThatFits(in: .horizontal) {
+            Text("\(VW.consumption) \(nowS) · Eco \(fmt(st.costOpt, 1)) kWh/100 km\(extra)").lineLimit(1)
+            Text("\(nowS) / \(fmt(st.costOpt, 1)) kWh").lineLimit(1)
+        }
+        .font(.callout.weight(.semibold).monospacedDigit())
+        .foregroundStyle(Color.white.opacity(0.85))
+    }
+}
+
+// MARK: Seite „Anzeige“
 
 struct DashboardView: View {
     @EnvironmentObject var obd: OBDSession
     @Binding var tab: Int
     @Environment(\.verticalSizeClass) private var vsc
-
-    private func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
     private var landscape: Bool { vsc == .compact }
 
-    private var speedView: some View {
-        VStack(spacing: 2) {
-            Text(f(obd.speed)).font(.system(size: landscape ? 190 : 150, weight: .heavy, design: .rounded)).monospacedDigit()
-                .minimumScaleFactor(0.3).lineLimit(1)
-            Text("km/h").foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
+    private var statusDot: Color { obd.status.contains("✓") ? Color.green : Color.orange }
 
-    private var powerTile: some View {
-        Tile(title: obd.charging ? "Ladeleistung" : "Leistung",
-             value: f(obd.charging ? obd.power.map { -$0 } : obd.power, 1), unit: "kW",
-             color: (obd.power ?? 0) < 0 ? .green : .white)
-    }
-
-    private var fastTile: some View {
-        Tile(title: obd.charging ? "Ladeleistung" : "Laden max. ≈",
-             value: obd.charging ? f(obd.power.map { -$0 }, 1) : (obd.fastChargeEstimate.map(String.init) ?? "–"), unit: "kW")
-    }
-
-    /// Im Querformat blendet die App die untere Leiste aus; die Seiten wechselt man über das Menü oben rechts.
     private var header: some View {
-        HStack {
-            Text(obd.status).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+        HStack(spacing: 6) {
+            Circle().fill(statusDot).frame(width: 8, height: 8)
+            Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
             Spacer()
-            if landscape {
-                Menu {
-                    Button("Zellen") { tab = 1 }
-                    Button("Temperaturen") { tab = 4 }
-                    Button("Fehler") { tab = 3 }
-                    Button("Adapter") { tab = 2 }
-                } label: { Image(systemName: "ellipsis.circle").font(.title3) }
-            }
         }
+    }
+
+    /// Im Querformat blendet die App die untere Leiste aus; die Seiten wechselt man über das Menü oben links.
+    private var menu: some View {
+        Menu {
+            Button("Zellen") { tab = 1 }
+            Button("Temperaturen") { tab = 4 }
+            Button("Fehler") { tab = 3 }
+            Button("Adapter") { tab = 2 }
+        } label: { Image(systemName: "ellipsis.circle").font(.title2) }
     }
 
     var body: some View {
-        // Tick, damit Werte nach Ablauf ihrer Frische wieder „–“ zeigen
+        // Takt, damit Werte nach Ablauf ihrer Frische wieder „–“ zeigen
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            VStack(spacing: 6) {
-                header
-                if landscape {
-                    HStack(spacing: 10) {
-                        speedView
-                        VStack(spacing: 10) {
-                            HStack(spacing: 10) { powerTile; AkkuTile() }
-                            HStack(spacing: 10) { EcoTile(); fastTile }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                } else {
-                    speedView
-                    HStack(spacing: 10) { powerTile; AkkuTile() }.frame(height: 230)
-                    HStack(spacing: 10) { EcoTile(); fastTile }.frame(height: 150)
-                }
+            GeometryReader { g in
+                if landscape { landscapeLayout(g.size) } else { portraitLayout(g.size) }
             }
-            .padding(landscape ? 8 : 16)
         }
         .toolbar(landscape ? .hidden : .visible, for: .tabBar)
     }
-}
 
-// MARK: Akku (Ladestand, Reichweite, Energieinhalt, Temperatur)
+    private func portraitLayout(_ s: CGSize) -> some View {
+        VStack(spacing: 10) {
+            header
+            SpeedView(speed: obd.speed).frame(height: s.height * 0.30)
+            EcoCard(compact: false).frame(height: s.height * 0.30)
+            HStack(spacing: 10) {
+                PowerCard().frame(width: (s.width - 32 - 10) * 0.42)
+                AkkuCard()
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .padding(.horizontal, 16).padding(.top, 4)
+    }
 
-struct AkkuTile: View {
-    @EnvironmentObject var obd: OBDSession
-
-    private func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
-    private var col: Color { guard let s = obd.soc else { return .white }; return s < 15 ? .red : s < 30 ? .orange : .green }
-
-    var body: some View {
-        VStack(spacing: 6) {
-            Text("Akku").font(.footnote).foregroundStyle(.secondary)
-            Text(f(obd.soc) + " %").font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
-                .minimumScaleFactor(0.4).lineLimit(1).foregroundStyle(col)
-            ProgressView(value: (obd.soc ?? 0) / 100).tint(col)
-            Spacer(minLength: 0)
-            VStack(spacing: 4) {
-                row("Reichweite", f(obd.rangeKm) + " km")
-                row("Energie", f(obd.energyKWh, 1) + " kWh")
-                row("Temperatur", f(obd.batTemp, 1) + " °C")
+    private func landscapeLayout(_ s: CGSize) -> some View {
+        HStack(spacing: 10) {
+            VStack(spacing: 10) {
+                SpeedView(speed: obd.speed).frame(maxHeight: .infinity)
+                PowerCard().frame(height: s.height * 0.34)
+            }
+            .frame(width: s.width * 0.44)
+            VStack(spacing: 10) {
+                EcoCard(compact: s.height < 400).frame(height: s.height * 0.56)
+                AkkuCard().frame(maxHeight: .infinity)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.07)))
-    }
-
-    private func row(_ t: String, _ v: String) -> some View {
-        HStack {
-            Text(t).font(.footnote).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-            Spacer(minLength: 4)
-            Text(v).font(.system(size: 19, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-        }
-    }
-}
-
-// MARK: Eco-Tempo
-
-struct EcoTile: View {
-    @EnvironmentObject var obd: OBDSession
-
-    private func effColor(_ e: Double) -> Color { e >= 92 ? .green : e >= 80 ? .yellow : .red }
-
-    var body: some View {
-        let road = obd.road.current
-        let info = obd.ecoInfo
-        let eff = info.eff.map(Double.init)
-        let col = eff.map(effColor) ?? .white
-        VStack(spacing: 4) {
-            Text("Eco · \(road.name)\(obd.road.manual != nil ? " ✎" : obd.road.viaGPS ? " · GPS" : "")\(info.eff.map { " · \($0) %" } ?? "")")
-                .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-            Text("\(info.vopt)").font(.system(size: 44, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(col)
-            Text("km/h Eco-Tempo").font(.footnote).foregroundStyle(.secondary)
-            EcoBar(model: obd.eco, road: road, speed: obd.speed, vopt: Double(info.vopt))
-                .frame(height: 12)
-        }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(col.opacity(eff == nil ? 0 : 0.8), lineWidth: 2))
-        .contentShape(Rectangle())
-        .onTapGesture { obd.cycleRoad() }   // auto → Stadt → Landstraße → Autobahn
-    }
-}
-
-/// Farbbalken 20–150 km/h: grün = nah am Optimum, gelb = mäßig, rot = ungünstig. Dünner Strich = Optimum, dicker = aktuelles Tempo.
-struct EcoBar: View {
-    let model: EcoModel, road: Road, speed: Double?, vopt: Double
-    private let lo = 20.0, hi = 150.0
-
-    var body: some View {
-        let bc = road.range.map { model.cost(Double($0)) }.min() ?? 1
-        let stops: [Gradient.Stop] = (0...24).map { k in
-            let v = lo + (hi - lo) * Double(k) / 24
-            let e = min(100, bc / model.cost(max(v, 20)) * 100)
-            return .init(color: e >= 92 ? .green : e >= 80 ? .yellow : .red, location: Double(k) / 24)
-        }
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 6).fill(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
-                Rectangle().fill(Color.white.opacity(0.7)).frame(width: 2).offset(x: g.size.width * CGFloat((vopt - lo) / (hi - lo)) - 1)
-                if let v = speed {
-                    Rectangle().fill(Color.white).frame(width: 5).offset(x: g.size.width * CGFloat(min(1, max(0, (v - lo) / (hi - lo)))) - 2.5)
-                }
+        .padding(8)
+        .overlay(alignment: .topLeading) {
+            HStack(spacing: 8) {
+                menu
+                Circle().fill(statusDot).frame(width: 8, height: 8)
+                Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
             }
+            .padding(.leading, 14).padding(.top, 10)
         }
     }
 }

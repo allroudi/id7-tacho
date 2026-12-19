@@ -69,6 +69,7 @@ final class OBDSession: ObservableObject {
         return EcoModel()
     }()
     @Published private(set) var road = RoadDetector()
+    @Published private(set) var consNow: Double?     // Verbrauch aktuell in kWh/100 km (geglättet)
     private var recentSpeeds: [Double] = []
     private var tickTask: Task<Void, Never>?
     private var saveCount = 0
@@ -138,6 +139,7 @@ final class OBDSession: ObservableObject {
         locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
         locator.housekeeping()
         if road.gps != locator.stableRoad { road.gps = locator.stableRoad }
+        if let s = speed, s >= 15, let p = power { let i = p * 100 / s; consNow = consNow.map { $0 + (i - $0) * 0.2 } ?? i } else if consNow != nil { consNow = nil }
         guard let v = speed ?? locator.gpsSpeedKmh else { return }
         road.tick(v, dt: 1)
         if let s = speed, let p = power { eco.learn(v: s, pw: p, recent: &recentSpeeds) }   // Lernen nur mit OBD-Tempo
@@ -146,6 +148,14 @@ final class OBDSession: ObservableObject {
     }
 
     func cycleRoad() { road.cycle() }
+    var ecoState: EcoState { eco.state(road: road.current, speed: speed) }
+    /// Reichweitengewinn in km, wenn man ab jetzt mit Eco-Tempo statt mit dem aktuellen Tempo führe
+    var ecoExtraKm: Int? {
+        let s = ecoState
+        guard let e = energyKWh, let cn = s.costNow, cn > s.costOpt, s.costOpt > 0 else { return nil }
+        let d = e * 100 / s.costOpt - e * 100 / cn
+        return d >= 3 ? Int(d.rounded()) : nil
+    }
     var ecoInfo: (vopt: Int, eff: Int?) { eco.info(road: road.current, speed: speed) }
 
     // MARK: Fehlerspeicher
