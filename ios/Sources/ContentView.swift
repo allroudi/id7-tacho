@@ -6,7 +6,7 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            DashboardView().tabItem { Label("Anzeige", systemImage: "gauge.with.dots.needle.67percent") }.tag(0)
+            DashboardView(tab: $tab).tabItem { Label("Anzeige", systemImage: "gauge.with.dots.needle.67percent") }.tag(0)
             CellsView().tabItem { Label("Zellen", systemImage: "square.grid.3x3") }.tag(1)
             DTCView().tabItem { Label("Fehler", systemImage: "exclamationmark.triangle") }.tag(3)
             ConnectionView().tabItem { Label("Adapter", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
@@ -34,41 +34,70 @@ struct Tile: View {
 
 struct DashboardView: View {
     @EnvironmentObject var obd: OBDSession
+    @Binding var tab: Int
+    @Environment(\.verticalSizeClass) private var vsc
 
     private func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
+    private var landscape: Bool { vsc == .compact }
+
+    private var speedView: some View {
+        VStack(spacing: 2) {
+            Text(f(obd.speed)).font(.system(size: landscape ? 190 : 150, weight: .heavy, design: .rounded)).monospacedDigit()
+                .minimumScaleFactor(0.3).lineLimit(1)
+            Text("km/h").foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var powerTile: some View {
+        Tile(title: obd.charging ? "Ladeleistung" : "Leistung",
+             value: f(obd.charging ? obd.power.map { -$0 } : obd.power, 1), unit: "kW",
+             color: (obd.power ?? 0) < 0 ? .green : .white)
+    }
+
+    private var fastTile: some View {
+        Tile(title: obd.charging ? "Ladeleistung" : "Laden max. ≈",
+             value: obd.charging ? f(obd.power.map { -$0 }, 1) : (obd.fastChargeEstimate.map(String.init) ?? "–"), unit: "kW")
+    }
+
+    /// Im Querformat blendet die App die untere Leiste aus; die Seiten wechselt man über das Menü oben rechts.
+    private var header: some View {
+        HStack {
+            Text(obd.status).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            Spacer()
+            if landscape {
+                Menu {
+                    Button("Zellen") { tab = 1 }
+                    Button("Fehler") { tab = 3 }
+                    Button("Adapter") { tab = 2 }
+                } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+            }
+        }
+    }
 
     var body: some View {
         // Tick, damit Werte nach Ablauf ihrer Frische wieder „–“ zeigen
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            VStack(spacing: 10) {
-                Text(obd.status).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                VStack(spacing: 2) {
-                    Text(f(obd.speed)).font(.system(size: 150, weight: .heavy, design: .rounded)).monospacedDigit()
-                        .minimumScaleFactor(0.3).lineLimit(1)
-                    Text("km/h").foregroundStyle(.secondary)
+            VStack(spacing: 6) {
+                header
+                if landscape {
+                    HStack(spacing: 10) {
+                        speedView
+                        VStack(spacing: 10) {
+                            HStack(spacing: 10) { powerTile; AkkuTile() }
+                            HStack(spacing: 10) { EcoTile(); fastTile }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    speedView
+                    HStack(spacing: 10) { powerTile; AkkuTile() }.frame(height: 230)
+                    HStack(spacing: 10) { EcoTile(); fastTile }.frame(height: 150)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                HStack(spacing: 10) {
-                    Tile(title: obd.charging ? "Ladeleistung" : "Leistung",
-                         value: f(obd.charging ? obd.power.map { -$0 } : obd.power, 1), unit: "kW",
-                         color: (obd.power ?? 0) < 0 ? .green : .white)
-                    AkkuTile()
-                }
-                .frame(height: 230)
-                HStack(spacing: 10) {
-                    EcoTile()
-                    Tile(title: obd.charging ? "Ladeleistung" : "Laden max. ≈",
-                         value: obd.charging ? f(obd.power.map { -$0 }, 1) : (obd.fastChargeEstimate.map(String.init) ?? "–"), unit: "kW")
-                }
-                .frame(height: 150)
             }
-            .padding()
+            .padding(landscape ? 8 : 16)
         }
-    }
-
-    private var socColor: Color {
-        guard let s = obd.soc else { return .white }
-        return s < 15 ? .red : s < 30 ? .orange : .green
+        .toolbar(landscape ? .hidden : .visible, for: .tabBar)
     }
 }
 
