@@ -413,7 +413,7 @@ struct DashboardView: View {
     @ViewBuilder private var lowBadge: some View {
         if let l = obd.lowSocLevel {
             Label("Ladestand niedrig", systemImage: "exclamationmark.triangle.fill")
-                .font(.caption.weight(.bold)).foregroundStyle(.black)
+                .font(.caption.weight(.bold)).foregroundStyle(.black).lineLimit(1).fixedSize()
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Capsule().fill(l <= 10 ? Color.red : Color.orange))
         }
