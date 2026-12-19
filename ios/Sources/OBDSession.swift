@@ -1,0 +1,201 @@
+import Foundation
+import Combine
+
+/// ELM327-Protokoll und Abfrageschleife für den VW ID.7 (MEB). Nur lesend:
+/// gesendet werden ausschließlich AT-Einstellbefehle und UDS-Dienst 22 (ReadDataByIdentifier).
+@MainActor
+final class OBDSession: ObservableObject {
+    enum OBDError: Error { case timeout(String), disconnected }
+
+    // Abfragegruppen (Steuergerät-Adressen, wie in der Web-App)
+    static let groups: [String: [String]] = [
+        "bms":  ["ATSP7", "ATCP17", "ATSHFC007B", "ATFCSH17FC007B", "ATCRA17FE007B", "ATFCSD300000", "ATFCSM1", "ATST96"],
+        "e710": ["ATSP6", "ATSH710", "ATFCSH710", "ATCRA77A", "ATFCSD300000", "ATFCSM1"]
+    ]
+
+    struct PID {
+        let key: String, group: String, cmd: String, every: Int, optional: Bool
+        let decode: ([UInt8]) -> Double?
+    }
+
+    // Bestätigte PIDs am ID.7 (siehe Web-App)
+    static let pids: [PID] = [
+        PID(key: "speed", group: "bms", cmd: "22F40D", every: 1, optional: false) { b in b.count >= 1 ? Double(b[0]) : nil },
+        PID(key: "current", group: "bms", cmd: "221E3E", every: 1, optional: false) { b in
+            b.count >= 4 ? 1500 - Double(UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3])) / 100 : nil },
+        PID(key: "voltage", group: "bms", cmd: "221E3B", every: 2, optional: false) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) / 4 : nil },
+        PID(key: "soc", group: "bms", cmd: "22028C", every: 8, optional: false) { b in
+            b.count >= 1 ? max(0, min(100, Double(b[0]) * 20.4 / 46 - 6.4)) : nil },
+        PID(key: "batTemp", group: "bms", cmd: "222A0B", every: 8, optional: false) { b in b.count >= 1 ? Double(b[0]) / 2 - 40 : nil },
+        PID(key: "range", group: "e710", cmd: "222AB6", every: 60, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) : nil },
+        PID(key: "range2", group: "e710", cmd: "222AB5", every: 60, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) : nil },
+        PID(key: "energy", group: "e710", cmd: "222AB8", every: 60, optional: true) { b in b.count >= 4 ? Double(Int(b[2]) * 256 + Int(b[3])) * 0.025 : nil }
+    ]
+
+    let link = BLELink()
+
+    @Published private(set) var values: [String: (v: Double, t: Date)] = [:]
+    @Published private(set) var cells: [Double?] = Array(repeating: nil, count: 96)
+    @Published var logLines: [String] = []
+    @Published var status = "Starte …"
+    @Published var cellsVisible = false
+
+    private var buf = ""
+    private var waiter: CheckedContinuation<String, Error>?
+    private var token = 0
+    private var loop: Task<Void, Never>?
+
+    init() {
+        link.onLog = { [weak self] s in MainActor.assumeIsolated { self?.log(s) } }
+        link.onData = { [weak self] s in MainActor.assumeIsolated { self?.feed(s) } }
+        link.onReady = { [weak self] in MainActor.assumeIsolated { self?.startLoop() } }
+        link.onLost = { [weak self] in MainActor.assumeIsolated { self?.stopLoop(); self?.status = "Adapter getrennt – verbinde neu …" } }
+    }
+
+    func log(_ s: String) {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        logLines.append("\(f.string(from: Date())) \(s)")
+        if logLines.count > 400 { logLines.removeFirst(100) }
+    }
+
+    // MARK: Messwerte (nur frische Werte zählen)
+
+    func get(_ k: String, maxAge: TimeInterval = 5) -> Double? {
+        guard let e = values[k], Date().timeIntervalSince(e.t) <= maxAge else { return nil }
+        return e.v
+    }
+    var speed: Double? { get("speed", maxAge: 3) }
+    var current: Double? { get("current", maxAge: 5) }
+    var voltage: Double? { get("voltage", maxAge: 8) }
+    var soc: Double? { get("soc", maxAge: 60) }
+    var batTemp: Double? { get("batTemp", maxAge: 120).flatMap { (-40...80).contains($0) ? $0 : nil } }
+    /// Leistung in kW (positiv = Entladen/Fahren, negativ = Rekuperation/Laden)
+    var power: Double? { if let v = voltage, let i = current { return v * i / 1000 } else { return nil } }
+    var charging: Bool { if let s = speed, let p = power { return s < 1 && p <= -1.5 } else { return false } }
+    var rangeKm: Double? {
+        let r = get("range", maxAge: 600) ?? get("range2", maxAge: 600)
+        return r.flatMap { (0...1000).contains($0) ? $0 : nil }
+    }
+
+    // MARK: ELM327
+
+    private func feed(_ s: String) {
+        buf += s
+        if buf.contains(">"), let w = waiter {
+            waiter = nil
+            let out = buf.replacingOccurrences(of: ">", with: "")
+            buf = ""
+            w.resume(returning: out)
+        }
+    }
+
+    private func send(_ cmd: String, timeout: Double = 4) async throws -> String {
+        buf = ""
+        token += 1
+        let t = token
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
+            waiter = c
+            link.write(cmd + "\r")
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard let self, self.token == t, let w = self.waiter else { return }
+                self.waiter = nil
+                w.resume(throwing: OBDError.timeout(cmd))
+            }
+        }
+    }
+
+    /// Antwort „62 xx xx <Daten>“ zerlegen (mehrzeilige ISO-TP-Antworten, ATH0/ATS0)
+    static func parse(_ raw: String, prefix: String) -> [UInt8]? {
+        let up = raw.uppercased()
+        for bad in ["NO DATA", "UNABLE", "ERROR", "?", "BUFFER FULL"] where up.contains(bad) { return nil }
+        var lines: [String] = []
+        for l in raw.components(separatedBy: CharacterSet(charactersIn: "\r\n")) {
+            var t = l.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty || t.uppercased().hasPrefix("SEARCHING") || t.uppercased().hasPrefix("BUS INIT") || t.uppercased().hasPrefix("STOPPED") { continue }
+            if t.count >= 2, t[t.index(after: t.startIndex)] == ":" { t = String(t.dropFirst(2)) }   // „0:“ „1:“ …
+            t = t.replacingOccurrences(of: " ", with: "")
+            if t.count == 3 { continue }   // Längenzeile bei Mehrfachframes
+            lines.append(t)
+        }
+        let joined = lines.joined().uppercased()
+        guard let r = joined.range(of: prefix.uppercased()) else { return nil }
+        let hex = Array(joined[r.upperBound...])
+        var out: [UInt8] = []
+        var i = 0
+        while i + 1 < hex.count {
+            guard let b = UInt8(String(hex[i...i + 1]), radix: 16) else { return nil }
+            out.append(b); i += 2
+        }
+        return out
+    }
+
+    private func setGroup(_ g: String) async throws {
+        for c in Self.groups[g] ?? [] { _ = try await send(c, timeout: 3) }
+    }
+
+    // MARK: Schleife
+
+    func startLoop() {
+        stopLoop()
+        loop = Task { [weak self] in await self?.run() }
+    }
+
+    func stopLoop() {
+        loop?.cancel(); loop = nil
+        if let w = waiter { waiter = nil; w.resume(throwing: OBDError.disconnected) }
+    }
+
+    private func run() async {
+        do {
+            status = "Initialisiere Adapter …"
+            for c in ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1"] {
+                let r = try await send(c, timeout: c == "ATZ" ? 6 : 3)
+                log("\(c) → \(r.replacingOccurrences(of: "\r", with: " ").trimmingCharacters(in: .whitespacesAndNewlines))")
+            }
+            var group = ""
+            var cycle = 0
+            var skip: [String: Int] = [:], backoff: [String: Int] = [:]
+            var cellNext = 0
+            while !Task.isCancelled {
+                cycle += 1
+                var got = 0
+                for p in Self.pids {
+                    if Task.isCancelled { return }
+                    if cycle > 1 && cycle % p.every != 0 { continue }
+                    if let s = skip[p.key], s > 0 { skip[p.key] = s - 1; continue }
+                    if group != p.group { try await setGroup(p.group); group = p.group }
+                    let raw = try await send(p.cmd)
+                    let prefix = String(format: "%02X", Int(p.cmd.prefix(2), radix: 16)! + 0x40) + p.cmd.dropFirst(2)
+                    if let b = Self.parse(raw, prefix: prefix), let v = p.decode(b), v.isFinite {
+                        values[p.key] = (v, Date()); backoff[p.key] = 0; got += 1
+                    } else if p.optional {
+                        let nb = min(max(1, 256 / p.every), max(1, (backoff[p.key] ?? 0) * 2))
+                        backoff[p.key] = nb; skip[p.key] = nb
+                    }
+                }
+                // Einzelzellen nur, solange die Zellenseite offen ist (8 Zellen pro Durchlauf)
+                if cellsVisible {
+                    if group != "bms" { try await setGroup("bms"); group = "bms" }
+                    for _ in 0..<8 {
+                        let did = String(format: "1E%02X", 0x40 + cellNext)
+                        let raw = try await send("22" + did)
+                        if let b = Self.parse(raw, prefix: "62" + did), b.count >= 2 {
+                            cells[cellNext] = Double(Int(b[0]) * 256 + Int(b[1])) / 1000 + 1
+                        }
+                        cellNext = (cellNext + 1) % 96
+                    }
+                }
+                if got > 0 { status = "Verbunden: \(link.deviceName) ✓" }
+                else { status = "Verbunden – Auto antwortet nicht (Zündung/Ready?)"; try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            }
+        } catch OBDError.disconnected {
+            // Adapter weg – BLELink verbindet automatisch neu und startet die Schleife erneut
+        } catch {
+            log("Fehler: \(error)")
+            status = "Fehler – neuer Versuch …"
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if link.state == .ready { startLoop() }
+        }
+    }
+}
