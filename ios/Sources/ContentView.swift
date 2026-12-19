@@ -282,11 +282,11 @@ struct CellsView: View {
                             Text(v.map { String(format: "%.3f", $0) } ?? "–").font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         }
                         .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(dev > 0.030 ? Color.red.opacity(0.6) : dev > 0.015 ? Color.orange.opacity(0.5) : Color.white.opacity(0.07)))
+                        .background(RoundedRectangle(cornerRadius: 6).fill(v == nil ? Color.white.opacity(0.07) : dev > 0.030 ? Color.red.opacity(0.65) : dev > 0.015 ? Color.orange.opacity(0.6) : Color.green.opacity(0.45)))
                     }
                 }
             }
-            Text("Orange/Rot: Zelle liegt deutlich unter dem Median aller Zellen.").font(.caption2).foregroundStyle(.secondary)
+            Text("Grün: unauffällig. Orange: ab 15 mV, Rot: ab 30 mV unter dem Median aller Zellen. Grau: noch kein Wert.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding()
     }
