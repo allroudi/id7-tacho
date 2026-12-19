@@ -11,11 +11,15 @@ final class OBDSession: ObservableObject {
     // Abfragegruppen (Steuergerät-Adressen, wie in der Web-App)
     static let groups: [String: [String]] = [
         "bms":  ["ATSP7", "ATCP17", "ATSHFC007B", "ATFCSH17FC007B", "ATCRA17FE007B", "ATFCSD300000", "ATFCSM1", "ATST96"],
-        "e710": ["ATSP6", "ATSH710", "ATFCSH710", "ATCRA77A", "ATFCSD300000", "ATFCSM1"]
+        "e710": ["ATSP6", "ATSH710", "ATFCSH710", "ATCRA77A", "ATFCSD300000", "ATFCSM1"],
+        "drive": ["ATSP7", "ATCP17", "ATSHFC007C", "ATFCSH17FC007C", "ATCRA17FE007C", "ATFCSD300000", "ATFCSM1"],
+        "hvac": ["ATSP6", "ATSH746", "ATFCSH746", "ATCRA7B0", "ATFCSD300000", "ATFCSM1"]
     ]
 
     struct PID {
         let key: String, group: String, cmd: String, every: Int, optional: Bool
+        var page: String? = nil                                   // nur abfragen, solange diese Seite offen ist
+        var also: [(key: String, decode: ([UInt8]) -> Double?)] = []   // weitere Werte aus derselben Antwort
         let decode: ([UInt8]) -> Double?
     }
 
@@ -31,7 +35,23 @@ final class OBDSession: ObservableObject {
         PID(key: "range", group: "e710", cmd: "222AB6", every: 60, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) : nil },
         PID(key: "range2", group: "e710", cmd: "222AB5", every: 60, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) : nil },
         PID(key: "energy", group: "e710", cmd: "222AB8", every: 60, optional: true) { b in b.count >= 4 ? Double(Int(b[2]) * 256 + Int(b[3])) * 0.025 : nil }
+        // ---- Seite „Temperaturen“ (OBDb ID.4, am ID.7 teils unbestätigt) ----
+        // Akku-Kühlmittel: Austritt = Bytes A,B; Eintritt = Bytes C,D (vorzeichenbehaftet, ÷64 °C)
+        PID(key: "bOut", group: "bms", cmd: "22189D", every: 6, optional: true, page: "temp",
+            also: [(key: "bIn", decode: { b in b.count >= 4 ? i16(b[2], b[3]) / 64 : nil })]) { b in b.count >= 2 ? i16(b[0], b[1]) / 64 : nil },
+        // Antriebssteuergerät: 32-Bit-Gleitkommazahl (°C)
+        PID(key: "mot", group: "drive", cmd: "224672", every: 8, optional: true, page: "temp") { b in
+            b.count >= 4 ? Double(Float(bitPattern: UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3]))) : nil },
+        // Klimasteuergerät: Kompressorleistung = Bytes F,G in Watt (65535 = ungültig)
+        PID(key: "acPow", group: "hvac", cmd: "220800", every: 6, optional: true, page: "temp") { b in
+            b.count >= 7 && !(b[5] == 255 && b[6] == 255) ? Double(Int(b[5]) * 256 + Int(b[6])) / 1000 : nil },
+        PID(key: "acRpm", group: "hvac", cmd: "222603", every: 6, optional: true, page: "temp") { b in b.count >= 1 ? Double(b[0]) * 100 : nil },
+        PID(key: "evap", group: "hvac", cmd: "222612", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? i16(b[0], b[1]) / 10 : nil },
+        PID(key: "cabin", group: "hvac", cmd: "222613", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? i16(b[0], b[1]) / 10 : nil },
+        PID(key: "outT", group: "hvac", cmd: "22260A", every: 8, optional: true, page: "temp") { b in b.count >= 1 ? Double(b[0]) * 0.5 - 50 : nil }
     ]
+
+    nonisolated static func i16(_ a: UInt8, _ b: UInt8) -> Double { Double(Int16(bitPattern: UInt16(a) << 8 | UInt16(b))) }
 
     let link = BLELink()
     let locator = RoadLocator()
@@ -41,6 +61,7 @@ final class OBDSession: ObservableObject {
     @Published var logLines: [String] = []
     @Published var status = "Starte …"
     @Published var cellsVisible = false
+    @Published var tempVisible = false
 
     // Eco-Tempo + Straßentyp
     @Published private(set) var eco: EcoModel = {
@@ -240,12 +261,14 @@ final class OBDSession: ObservableObject {
                 for p in Self.pids {
                     if Task.isCancelled { return }
                     if cycle > 1 && cycle % p.every != 0 { continue }
+                    if p.page == "temp" && !tempVisible { continue }
                     if let s = skip[p.key], s > 0 { skip[p.key] = s - 1; continue }
                     if group != p.group { try await setGroup(p.group); group = p.group }
                     let raw = try await send(p.cmd)
                     let prefix = String(format: "%02X", Int(p.cmd.prefix(2), radix: 16)! + 0x40) + p.cmd.dropFirst(2)
                     if let b = Self.parse(raw, prefix: prefix), let v = p.decode(b), v.isFinite {
                         values[p.key] = (v, Date()); backoff[p.key] = 0; got += 1
+                        for a in p.also { if let av = a.decode(b), av.isFinite { values[a.key] = (av, Date()) } }
                     } else if p.optional {
                         let nb = min(max(1, 256 / p.every), max(1, (backoff[p.key] ?? 0) * 2))
                         backoff[p.key] = nb; skip[p.key] = nb

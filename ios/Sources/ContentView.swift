@@ -8,10 +8,11 @@ struct ContentView: View {
         TabView(selection: $tab) {
             DashboardView(tab: $tab).tabItem { Label("Anzeige", systemImage: "gauge.with.dots.needle.67percent") }.tag(0)
             CellsView().tabItem { Label("Zellen", systemImage: "square.grid.3x3") }.tag(1)
+            TempView().tabItem { Label("Temp.", systemImage: "thermometer.medium") }.tag(4)
             DTCView().tabItem { Label("Fehler", systemImage: "exclamationmark.triangle") }.tag(3)
             ConnectionView().tabItem { Label("Adapter", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
         }
-        .onChange(of: tab) { _, t in obd.cellsVisible = (t == 1) }
+        .onChange(of: tab) { _, t in obd.cellsVisible = (t == 1); obd.tempVisible = (t == 4) }
     }
 }
 
@@ -68,6 +69,7 @@ struct DashboardView: View {
             if landscape {
                 Menu {
                     Button("Zellen") { tab = 1 }
+                    Button("Temperaturen") { tab = 4 }
                     Button("Fehler") { tab = 3 }
                     Button("Adapter") { tab = 2 }
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
@@ -333,6 +335,44 @@ struct ConnectionView: View {
                 }
                 .navigationTitle("Adapter")
             }
+        }
+    }
+}
+
+// MARK: Temperaturen
+
+struct TempView: View {
+    @EnvironmentObject var obd: OBDSession
+
+    private struct Row: Identifiable { let id: String; let label: String; let unit: String; let digits: Int }
+    private let sections: [(String, [Row])] = [
+        ("Akku", [Row(id: "batTemp", label: "Akku", unit: "°C", digits: 1), Row(id: "bIn", label: "Kühlmittel Ein", unit: "°C", digits: 1), Row(id: "bOut", label: "Kühlmittel Aus", unit: "°C", digits: 1)]),
+        ("Antrieb", [Row(id: "mot", label: "Motor", unit: "°C", digits: 1)]),
+        ("Klimaanlage", [Row(id: "acPow", label: "Kompressor", unit: "kW", digits: 1), Row(id: "acRpm", label: "Drehzahl", unit: "U/min", digits: 0),
+                         Row(id: "evap", label: "Verdampfer", unit: "°C", digits: 1), Row(id: "cabin", label: "Innenraum", unit: "°C", digits: 1), Row(id: "outT", label: "Außen", unit: "°C", digits: 1)])
+    ]
+
+    private func text(_ r: Row) -> String {
+        guard let v = obd.val(r.id, maxAge: 120) else { return "–" }
+        if r.unit == "°C" && !(-60...200).contains(v) { return "–" }      // unplausibel
+        return String(format: "%.\(r.digits)f", v) + " " + r.unit
+    }
+
+    var body: some View {
+        NavigationStack {
+            TimelineView(.periodic(from: .now, by: 2)) { _ in
+                List {
+                    ForEach(sections, id: \.0) { s in
+                        Section(s.0) {
+                            ForEach(s.1) { r in
+                                LabeledContent(r.label) { Text(text(r)).font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit() }
+                            }
+                        }
+                    }
+                    Section { Text("Die Werte werden nur abgefragt, solange diese Seite offen ist. „–“ heißt: Das Steuergerät antwortet nicht oder der Wert ist am ID.7 nicht verfügbar.").font(.footnote) }
+                }
+            }
+            .navigationTitle("Temperaturen")
         }
     }
 }
