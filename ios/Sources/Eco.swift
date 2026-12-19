@@ -74,7 +74,9 @@ struct RoadDetector {
         vmax = v >= vmax ? v : vmax + (v - vmax) * min(1, dt / 90)
     }
     var auto: Road { ema >= 95 || (ema >= 80 && vmax >= 115) ? .bahn : ema >= 60 ? .land : .stadt }
-    var current: Road { manual ?? auto }
+    var gps: Road? = nil
+    var current: Road { manual ?? gps ?? auto }
+    var viaGPS: Bool { manual == nil && gps != nil }
 
     /// Antippen: auto → Stadt → Landstraße → Autobahn → auto
     mutating func cycle() {

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 /// ELM327-Protokoll und Abfrageschleife für den VW ID.7 (MEB). Nur lesend:
 /// gesendet werden ausschließlich AT-Einstellbefehle und UDS-Dienst 22 (ReadDataByIdentifier).
@@ -33,6 +34,7 @@ final class OBDSession: ObservableObject {
     ]
 
     let link = BLELink()
+    let locator = RoadLocator()
 
     @Published private(set) var values: [String: (v: Double, t: Date)] = [:]
     @Published private(set) var cells: [Double?] = Array(repeating: nil, count: 96)
@@ -103,9 +105,12 @@ final class OBDSession: ObservableObject {
     // MARK: Eco-Tempo (jede Sekunde)
 
     private func tick() {
-        guard let v = speed else { return }
+        locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
+        locator.housekeeping()
+        if road.gps != locator.stableRoad { road.gps = locator.stableRoad }
+        guard let v = speed ?? locator.gpsSpeedKmh else { return }
         road.tick(v, dt: 1)
-        if let p = power { eco.learn(v: v, pw: p, recent: &recentSpeeds) }
+        if let s = speed, let p = power { eco.learn(v: s, pw: p, recent: &recentSpeeds) }   // Lernen nur mit OBD-Tempo
         saveCount += 1
         if saveCount % 10 == 0, let d = try? JSONEncoder().encode(eco) { UserDefaults.standard.set(d, forKey: "id7eco") }
     }

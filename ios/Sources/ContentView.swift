@@ -89,7 +89,7 @@ struct EcoTile: View {
         let eff = info.eff.map(Double.init)
         let col = eff.map(effColor) ?? .white
         VStack(spacing: 4) {
-            Text("Eco · \(road.name)\(obd.road.manual == nil ? "" : " ✎")\(info.eff.map { " · \($0) %" } ?? "")")
+            Text("Eco · \(road.name)\(obd.road.manual != nil ? " ✎" : obd.road.viaGPS ? " · GPS" : "")\(info.eff.map { " · \($0) %" } ?? "")")
                 .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             Text("\(info.vopt)").font(.system(size: 44, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(col)
             Text("km/h Eco-Tempo").font(.footnote).foregroundStyle(.secondary)
@@ -235,10 +235,11 @@ struct CellsView: View {
 struct ConnectionView: View {
     @EnvironmentObject var obd: OBDSession
 
-    var body: some View { InnerBody(link: obd.link) }
+    var body: some View { InnerBody(link: obd.link, loc: obd.locator) }
 
     struct InnerBody: View {
         @ObservedObject var link: BLELink
+        @ObservedObject var loc: RoadLocator
         @EnvironmentObject var obd: OBDSession
         var body: some View {
             NavigationStack {
@@ -255,6 +256,12 @@ struct ConnectionView: View {
                                 Button(p.name ?? p.identifier.uuidString) { link.connect(p) }
                             }
                         }
+                    }
+                    Section("Straßentyp") {
+                        Toggle("Straßentyp per GPS (online, OpenStreetMap)", isOn: $loc.enabled)
+                        LabeledContent("Status", value: loc.status)
+                        Button("Kartencache löschen") { loc.clearCache() }
+                        Text("Aus (Standard): Erkennung nur über das Tempo. An: Nur während der Fahrt werden grobe Kachel-Koordinaten (~1 km) ohne Kennung an overpass-api.de gesendet; Ergebnisse bleiben auf dem Gerät. Der Server sieht dabei die IP-Adresse. Manuelle Auswahl hat immer Vorrang.").font(.footnote)
                     }
                     Section("Protokoll") {
                         ForEach(Array(obd.logLines.suffix(60).enumerated()), id: \.offset) { _, l in

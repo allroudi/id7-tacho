@@ -14,10 +14,12 @@ targets:
         CFBundleDisplayName: ID.7 Tacho
         UILaunchScreen: {}
         NSBluetoothAlwaysUsageDescription: Verbindung zum OBD-Adapter im Auto, um Fahrzeugdaten anzuzeigen.
+        NSLocationWhenInUseUsageDescription: "Optional: erkennt Stadt, Landstraße oder Autobahn für das Eco-Tempo – nur wenn im Adapter-Tab eingeschaltet."
         UIBackgroundModes: [bluetooth-central]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.id7tacho
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.9"
         DEVELOPMENT_TEAM: ""

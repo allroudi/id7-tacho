@@ -14,6 +14,7 @@
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>UILaunchScreen</key><dict/>
 	<key>NSBluetoothAlwaysUsageDescription</key><string>Verbindung zum OBD-Adapter im Auto, um Fahrzeugdaten anzuzeigen.</string>
+	<key>NSLocationWhenInUseUsageDescription</key><string>Optional: erkennt Stadt, Landstraße oder Autobahn für das Eco-Tempo – nur wenn im Adapter-Tab eingeschaltet.</string>
 	<key>UIBackgroundModes</key><array><string>bluetooth-central</string></array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
