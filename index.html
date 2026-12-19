@@ -302,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v48</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v49</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -329,6 +329,7 @@
     <div class="row"><div><label for="scFrom">Von (hex)</label><input id="scFrom" value="1E00" autocomplete="off" autocapitalize="characters"></div><div><label for="scTo">Bis (hex)</label><input id="scTo" value="1E3F" autocomplete="off" autocapitalize="characters"></div></div>
     <div class="row"><button id="bPreset" type="button" class="primary">Schnelllade-Suche (Vorgabe)</button></div>
     <div class="row"><button id="bScan" type="button">Suchlauf starten</button><button id="bScanStop" type="button">Abbrechen</button></div>
+    <div class="row"><button id="bTrace" type="button">Mitschnitt Schnellladefähigkeit starten</button></div>
     <div id="scMsg" style="margin-top:6px"></div><div id="scRes" style="margin-top:6px;font-size:12px;white-space:pre-wrap"></div>
   </details>
   <button id="bCopyLog" type="button" style="margin-top:8px">Protokoll kopieren</button>
@@ -344,7 +345,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v48</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v49</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -1209,6 +1210,7 @@ async function initAndPoll(){
     let got = 0;
     if (dtcJob){ dtcJob = false; await dtcScan(); curGroup = ""; }
     if (scanJob){ scanJob = false; await runScan(); curGroup = ""; }
+    if (traceOn && Date.now() - traceLast >= 25000){ await runTrace(); curGroup = ""; }
     for (const p of pids){
       if (!polling) break;
       if (cycle % (p.every||1) !== 0 && cycle > 1) continue;
@@ -1320,6 +1322,29 @@ async function runScan(){
   } finally { try{ await send("ATST32", 3000); }catch(e){} scanBusy = false; }
 }
 $("bScan").onclick = () => { if (!polling){ $("scMsg").textContent = "Erst mit dem Adapter verbinden."; return; } if (scanBusy || scanJob) return; if (isFresh("speed") && metrics.speed > 5){ $("scMsg").textContent = "Nur im Stand möglich."; return; } scanJob = true; $("scRes").textContent = ""; $("scMsg").textContent = "Startet nach der laufenden Abfrage …"; };
+let traceOn = false, traceLast = 0;
+const TRACE_DIDS = ["1E0E","1E0F","1E17","1E18","1E19","1E1A","1E1B","1E1C","1E3B","1E3E","028C","2A0B","189D","1620"];
+async function runTrace(){
+  traceLast = Date.now();
+  try{
+    for (const c of GROUPS.bms) await send(c, 3000);
+    const out = [];
+    for (const d of TRACE_DIDS){
+      if (!traceOn || !polling) break;
+      let raw; try{ raw = await send("22" + d, 2500); }catch(e){ if (!transport) break; out.push(d + "=–"); continue; }
+      const b = parseResp(raw, "62" + d);
+      out.push(d + "=" + (b && b.length ? b.map(x => hx(x)).join("") : "–"));
+    }
+    log("TRACE " + new Date().toTimeString().slice(0, 8) + " " + out.join(" "));
+    traceLast = Date.now();
+  }catch(e){ log("Mitschnitt-Fehler: " + e.message); }
+}
+$("bTrace").onclick = () => {
+  if (!traceOn && !polling){ $("scMsg").textContent = "Erst mit dem Adapter verbinden."; return; }
+  traceOn = !traceOn; traceLast = 0;
+  $("bTrace").textContent = traceOn ? "Mitschnitt läuft – tippen zum Beenden" : "Mitschnitt Schnellladefähigkeit starten";
+  $("scMsg").textContent = traceOn ? "Alle ca. 30 s eine Zeile „TRACE“ im Protokoll. Am Auto die Anzeige „Schnellladen optimieren“ offen lassen und Uhrzeit + Werte notieren." : "Mitschnitt beendet.";
+};
 const SCAN_PRESETS = [["bms","1E00","1E3F"],["bms","1E00","1EFF"],["bms","1F00","1FFF"],["bms","7400","74FF"],["bms","5100","51FF"],["kombi","2A00","2AFF"],["bms","2A00","2AFF"]];
 let scanPi = 0;
 $("bPreset").onclick = () => {
