@@ -121,7 +121,7 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
     }()
 
     override init() {
-        enabled = UserDefaults.standard.bool(forKey: "id7gpsroad")
+        enabled = (UserDefaults.standard.object(forKey: "id7gpsroad") as? Bool) ?? true   // auf Wunsch des Besitzers standardmäßig an; im Adapter-Tab abschaltbar
         super.init()
         manager.delegate = self
         manager.activityType = .automotiveNavigation
@@ -129,6 +129,7 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
         manager.distanceFilter = 20
         manager.allowsBackgroundLocationUpdates = false
         trimCache()
+        if enabled && manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
         updateStatus()
     }
 

@@ -261,7 +261,7 @@ struct ConnectionView: View {
                         Toggle("Straßentyp per GPS (online, OpenStreetMap)", isOn: $loc.enabled)
                         LabeledContent("Status", value: loc.status)
                         Button("Kartencache löschen") { loc.clearCache() }
-                        Text("Aus (Standard): Erkennung nur über das Tempo. An: Nur während der Fahrt werden grobe Kachel-Koordinaten (~1 km) ohne Kennung an overpass-api.de gesendet; Ergebnisse bleiben auf dem Gerät. Der Server sieht dabei die IP-Adresse. Manuelle Auswahl hat immer Vorrang.").font(.footnote)
+                        Text("Aus: Erkennung nur über das Tempo. An (Standard): Nur während der Fahrt werden grobe Kachel-Koordinaten (~1 km) ohne Kennung an overpass-api.de gesendet; Ergebnisse bleiben auf dem Gerät. Der Server sieht dabei die IP-Adresse. Manuelle Auswahl hat immer Vorrang.").font(.footnote)
                     }
                     Section("Protokoll") {
                         ForEach(Array(obd.logLines.suffix(60).enumerated()), id: \.offset) { _, l in
