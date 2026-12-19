@@ -14,6 +14,7 @@ final class OBDSession: ObservableObject {
         "bms":  ["ATSP7", "ATCP17", "ATSHFC007B", "ATFCSH17FC007B", "ATCRA17FE007B", "ATFCSD300000", "ATFCSM1", "ATST96"],
         "e710": ["ATSP6", "ATSH710", "ATFCSH710", "ATCRA77A", "ATFCSD300000", "ATFCSM1"],
         "drive": ["ATSP7", "ATCP17", "ATSHFC007C", "ATFCSH17FC007C", "ATCRA17FE007C", "ATFCSD300000", "ATFCSM1"],
+        "motor": ["ATSP7", "ATCP17", "ATSHFC0076", "ATFCSH17FC0076", "ATCRA17FE0076", "ATFCSD300000", "ATFCSM1"],
         "hvac": ["ATSP6", "ATSH746", "ATFCSH746", "ATCRA7B0", "ATFCSD300000", "ATFCSM1"]
     ]
 
@@ -29,6 +30,10 @@ final class OBDSession: ObservableObject {
         PID(key: "speed", group: "bms", cmd: "22F40D", every: 1, optional: false) { b in b.count >= 1 ? Double(b[0]) : nil },
         PID(key: "current", group: "bms", cmd: "221E3E", every: 1, optional: false) { b in
             b.count >= 4 ? 1500 - Double(UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3])) / 100 : nil },
+        // Motordrehzahl (OBDb ID.4, 22 F40C: 16 Bit vorzeichenbehaftet / 4)
+        PID(key: "rpm", group: "bms", cmd: "22F40C", every: 2, optional: true) { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) / 4 : nil },
+        // Motordrehmoment (OBDb ID.4, Steuergerät 0x76, 22 033B: 16 Bit vorzeichenbehaftet in Nm; am ID.7 unbestätigt)
+        PID(key: "torque", group: "motor", cmd: "22033B", every: 3, optional: true) { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) : nil },
         PID(key: "voltage", group: "bms", cmd: "221E3B", every: 2, optional: false) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) / 4 : nil },
         PID(key: "soc", group: "bms", cmd: "22028C", every: 8, optional: false) { b in
             b.count >= 1 ? max(0, min(100, Double(b[0]) * 20.4 / 46 - 6.4)) : nil },
@@ -162,6 +167,16 @@ final class OBDSession: ObservableObject {
     }
     var speed: Double? { val("speed", maxAge: 3) }
     var current: Double? { val("current", maxAge: 5) }
+    /// Motordrehzahl in U/min
+    var motorRpm: Double? { val("rpm", maxAge: 4).flatMap { abs($0) < 20000 ? $0 : nil } }
+    /// Drehmoment in Nm (positiv = Antrieb, negativ = Rekuperation). Direkt vom Steuergerät, sonst aus Leistung und Drehzahl berechnet (estimated = true).
+    var torque: (nm: Double, estimated: Bool)? {
+        if let t = val("torque", maxAge: 3), abs(t) < 1500 { return (t, false) }
+        guard let n = motorRpm, abs(n) >= 300, let p = power else { return nil }
+        let eta = 0.92
+        let t = (p >= 0 ? p * eta : p / eta) * 9549 / abs(n)
+        return (max(-800, min(800, t)), true)
+    }
     var voltage: Double? { val("voltage", maxAge: 8) }
     var soc: Double? { val("soc", maxAge: 60) }
     var batTemp: Double? { val("batTemp", maxAge: 120).flatMap { (-40...80).contains($0) ? $0 : nil } }
@@ -248,7 +263,7 @@ final class OBDSession: ObservableObject {
                 let v = 92 + 18 * sin(t / 6)
                 let now = Date()
                 self.values["speed"] = (v, now); self.values["voltage"] = (352, now); self.values["current"] = (80 + 40 * sin(t / 6), now)
-                self.values["soc"] = (ProcessInfo.processInfo.arguments.contains("-demo-low") ? 18 : 62, now); self.values["batTemp"] = (14.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
+                self.values["torque"] = (210 * sin(t / 6) + 40, now); self.values["rpm"] = (3200 + 900 * sin(t / 6), now); self.values["soc"] = (ProcessInfo.processInfo.arguments.contains("-demo-low") ? 18 : 62, now); self.values["batTemp"] = (14.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
                 self.status = "Verbunden: Demo ✓"
                 t += 1
                 try? await Task.sleep(nanoseconds: 1_000_000_000)

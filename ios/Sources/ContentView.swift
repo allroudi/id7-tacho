@@ -165,6 +165,14 @@ struct PowerCard: View {
                 BigValue(text: fmt(shown, digits), color: (regen || obd.charging) ? Color.green : Color.white, size: 52)
                 Text("kW").font(.subheadline).foregroundStyle(Color.secondary)
             }
+            if let tq = obd.torque {
+                VStack(spacing: 0) {
+                    Text("\(tq.estimated ? "≈ " : "")\(fmt(tq.nm, 0)) Nm").font(.title3.weight(.bold).monospacedDigit()).foregroundStyle(tq.nm < 0 ? Color.green : Color.white)
+                    if let n = obd.motorRpm { Text("\(fmt(abs(n), 0)) U/min").font(.caption.monospacedDigit()).foregroundStyle(Color.secondary) }
+                }.lineLimit(1).minimumScaleFactor(0.7)
+            } else {
+                Text("– Nm").font(.title3.weight(.bold)).foregroundStyle(Color.white.opacity(0.3))
+            }
             Spacer(minLength: 0)
             PowerBar(p: p)
         }
