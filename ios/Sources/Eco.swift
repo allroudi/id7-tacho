@@ -16,7 +16,7 @@ struct EcoModel: Codable {
 
     static let priorA = 0.069, priorC = 7.9e-6, priorP = 1.0
 
-    init() { for v in [50.0, 100, 150] { add(v, priorA * v + priorC * v * v * v, 40) } }
+    init() { for v in [50.0, 100, 150] { add(v, Self.priorA * v + Self.priorC * v * v * v, 40) } }
 
     mutating func add(_ v: Double, _ y: Double, _ w: Double) {
         let v2 = v * v
