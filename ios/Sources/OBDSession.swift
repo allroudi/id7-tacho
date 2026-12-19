@@ -101,6 +101,8 @@ final class OBDSession: ObservableObject {
         let k = 57 + 2.8 * (t - 5) - (soc.map { 1.6 * ($0 - 44) } ?? 0)
         return Int(max(15, min(130, k)).rounded())
     }
+    /// Aktueller Energieinhalt des Akkus in kWh (vom Auto gemeldet)
+    var energyKWh: Double? { val("energy", maxAge: 600).flatMap { (0...130).contains($0) ? $0 : nil } }
     /// Leistung in kW (positiv = Entladen/Fahren, negativ = Rekuperation/Laden)
     var power: Double? { if let v = voltage, let i = current { return v * i / 1000 } else { return nil } }
     var charging: Bool { if let s = speed, let p = power { return s < 1 && p <= -1.5 } else { return false } }

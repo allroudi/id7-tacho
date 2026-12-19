@@ -52,20 +52,15 @@ struct DashboardView: View {
                     Tile(title: obd.charging ? "Ladeleistung" : "Leistung",
                          value: f(obd.charging ? obd.power.map { -$0 } : obd.power, 1), unit: "kW",
                          color: (obd.power ?? 0) < 0 ? .green : .white)
-                    VStack(spacing: 6) {
-                        Tile(title: "Akku", value: f(obd.soc), unit: "%", color: socColor)
-                        ProgressView(value: (obd.soc ?? 0) / 100).tint(socColor)
-                    }
+                    AkkuTile()
                 }
-                EcoTile()
-                    .frame(height: 110)
+                .frame(height: 230)
                 HStack(spacing: 10) {
-                    Tile(title: "Reichweite", value: f(obd.rangeKm), unit: "km")
-                    Tile(title: obd.charging ? "Ladeleistung" : "Laden max. ≈", value: obd.charging ? f(obd.power.map { -$0 }, 1) : (obd.fastChargeEstimate.map(String.init) ?? "–"), unit: "kW")
-                    Tile(title: "Akku-Temp.", value: f(obd.batTemp, 1), unit: "°C")
-                    Tile(title: "Spannung", value: f(obd.voltage), unit: "V")
+                    EcoTile()
+                    Tile(title: obd.charging ? "Ladeleistung" : "Laden max. ≈",
+                         value: obd.charging ? f(obd.power.map { -$0 }, 1) : (obd.fastChargeEstimate.map(String.init) ?? "–"), unit: "kW")
                 }
-                .frame(height: 130)
+                .frame(height: 150)
             }
             .padding()
         }
@@ -74,6 +69,41 @@ struct DashboardView: View {
     private var socColor: Color {
         guard let s = obd.soc else { return .white }
         return s < 15 ? .red : s < 30 ? .orange : .green
+    }
+}
+
+// MARK: Akku (Ladestand, Reichweite, Energieinhalt, Temperatur)
+
+struct AkkuTile: View {
+    @EnvironmentObject var obd: OBDSession
+
+    private func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
+    private var col: Color { guard let s = obd.soc else { return .white }; return s < 15 ? .red : s < 30 ? .orange : .green }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text("Akku").font(.footnote).foregroundStyle(.secondary)
+            Text(f(obd.soc) + " %").font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
+                .minimumScaleFactor(0.4).lineLimit(1).foregroundStyle(col)
+            ProgressView(value: (obd.soc ?? 0) / 100).tint(col)
+            Spacer(minLength: 0)
+            VStack(spacing: 4) {
+                row("Reichweite", f(obd.rangeKm) + " km")
+                row("Kapazität aktuell", f(obd.energyKWh, 1) + " kWh")
+                row("Temperatur", f(obd.batTemp, 1) + " °C")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.07)))
+    }
+
+    private func row(_ t: String, _ v: String) -> some View {
+        HStack {
+            Text(t).font(.footnote).foregroundStyle(.secondary)
+            Spacer()
+            Text(v).font(.system(size: 20, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        }
     }
 }
 
