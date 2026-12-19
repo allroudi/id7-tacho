@@ -124,6 +124,7 @@ final class OBDSession: ObservableObject {
     @Published private(set) var dtcMsg = ""
     @Published private(set) var dtcTime: Date?
     private var dtcJob = false
+    private var group = ""
 
     private var buf = ""
     private var waiter: CheckedContinuation<String, Error>?
@@ -266,6 +267,118 @@ final class OBDSession: ObservableObject {
         dtcResults = list; dtcTime = Date(); dtcMsg = "Fertig."
     }
 
+    // MARK: Labor: Wertesuche und Mitschnitt (nur lesende Dienste 22 xxxx)
+
+    @Published private(set) var scanBusy = false
+    @Published private(set) var scanMsg = ""
+    @Published private(set) var scanResults: [String] = []
+    private var scanParams: (group: String, from: Int, to: Int, targets: [Double])?
+    private var scanStop = false
+
+    @Published private(set) var traceOn = false
+    @Published private(set) var traceCount = 0
+    private var traceCfg: (group: String, dids: [String], interval: Double) = ("bms", [], 30)
+    private var traceLast = Date.distantPast
+    static var traceURL: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mitschnitt.txt") }
+    var traceText: String { (try? String(contentsOf: Self.traceURL, encoding: .utf8)) ?? "" }
+
+    /// Sucht in einem DID-Bereich nach Antworten, die einen gesuchten Wert (Anzeige am Auto) enthalten.
+    func startScan(group: String, from: String, to: String, targets: String) {
+        let ts = targets.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == " " }).compactMap { Double($0) }.filter { $0 > 0 }
+        guard link.state == .ready else { scanMsg = "Erst mit dem Adapter verbinden."; return }
+        if let sp = speed, sp > 5 { scanMsg = "Nur im Stand möglich."; return }
+        guard !scanBusy else { return }
+        guard let f = Int(from, radix: 16), let e = Int(to, radix: 16), !ts.isEmpty, ts.count <= 4, f >= 0, e >= f, e <= 0xFFFF, e - f <= 1024, Self.groups[group] != nil else {
+            scanMsg = "Eingabe prüfen: Wert > 0 (bis zu 4, mit Leerzeichen getrennt), Hex-Bereich höchstens 1024 Kennungen."; return
+        }
+        scanParams = (group, f, e, ts); scanStop = false; scanBusy = true; scanResults = []; scanMsg = "Startet nach der laufenden Abfrage …"
+    }
+    func stopScan() { scanStop = true }
+
+    nonisolated static func scanMatches(_ b: [UInt8], targets: [Double]) -> (hits: [String], found: Int) {
+        let factors: [Double] = [1, 0.1, 0.5, 0.25, 0.01, 2, 0.001, 0.002, 0.2, 0.05, 0.025, 0.04, 0.125, 4]
+        var out: [String] = [], got = Set<Int>()
+        func chk(_ v: Double, _ how: String) {
+            guard v != 0 else { return }
+            for (ti, t) in targets.enumerated() {
+                for f in factors where abs(v * f - t) <= (t >= 50 ? 1.01 : 0.51) {
+                    out.append("\(t): \(how)\(f != 1 ? " ×\(f)" : "") = \(Int(v))"); got.insert(ti); break
+                }
+            }
+        }
+        for i in 0..<b.count {
+            chk(Double(b[i]), "Byte \(i)")
+            if i + 1 < b.count {
+                chk(Double(Int(b[i]) * 256 + Int(b[i + 1])), "16 Bit ab \(i)")
+                let w = Int16(bitPattern: UInt16(b[i]) << 8 | UInt16(b[i + 1])); if w < 0 { chk(Double(w), "16 Bit vorz. ab \(i)") }
+            }
+            if i + 3 < b.count { chk(Double(UInt32(b[i]) << 24 | UInt32(b[i + 1]) << 16 | UInt32(b[i + 2]) << 8 | UInt32(b[i + 3])), "32 Bit ab \(i)") }
+        }
+        return (out, got.count)
+    }
+
+    private func runScan() async throws {
+        guard let sp = scanParams else { scanBusy = false; return }
+        defer { scanBusy = false; scanParams = nil }
+        try await setGroup(sp.group)
+        _ = try await send("ATST40", timeout: 3)
+        log("Suchlauf \(sp.group) \(String(format: "%04X–%04X", sp.from, sp.to)) nach \(sp.targets)")
+        var answered = 0
+        var res: [(n: Int, t: String)] = []
+        for d in sp.from...sp.to {
+            if scanStop || Task.isCancelled { break }
+            let did = String(format: "%04X", d)
+            scanMsg = "Suche \(did) (\(d - sp.from + 1)/\(sp.to - sp.from + 1)), Antworten: \(answered), Treffer: \(res.count)"
+            let raw: String
+            do { raw = try await send("22" + did, timeout: 2.5) } catch OBDError.disconnected { throw OBDError.disconnected } catch { continue }
+            guard let b = Self.parse(raw, prefix: "62" + did), !b.isEmpty else { continue }
+            answered += 1
+            let hex = b.map { String(format: "%02X", $0) }.joined(separator: " ")
+            log("DID \(did) → \(hex)")
+            let m = Self.scanMatches(b, targets: sp.targets)
+            if !m.hits.isEmpty {
+                res.append((m.found, "\(did): " + m.hits.joined(separator: "; ") + "   [Rohdaten \(hex)]"))
+                res.sort { $0.n > $1.n }
+                scanResults = res.map { ($0.n > 1 ? "★ " : "") + $0.t }
+            }
+        }
+        _ = try? await send("ATST32", timeout: 3)
+        scanMsg = (scanStop ? "Abgebrochen. " : "Fertig. ") + "\(answered) Kennungen haben geantwortet, \(res.count) mit Treffer."
+        if res.isEmpty { scanResults = ["Kein Treffer in diesem Bereich."] }
+        scanStop = false
+        group = ""    // Gruppe danach neu initialisieren
+    }
+
+    /// Mitschnitt: alle `interval` Sekunden eine Zeile mit Live-Werten und den gewählten DIDs, gespeichert in mitschnitt.txt
+    func startTrace(group: String, dids: String, interval: Double) {
+        let list = dids.uppercased().split(whereSeparator: { ", ;\n".contains($0) }).map(String.init).filter { $0.count == 4 && Int($0, radix: 16) != nil }
+        guard link.state == .ready else { scanMsg = "Erst mit dem Adapter verbinden."; return }
+        guard !list.isEmpty, list.count <= 40, Self.groups[group] != nil else { scanMsg = "Eingabe prüfen: 4-stellige Hex-DIDs, höchstens 40."; return }
+        traceCfg = (group, list, max(10, interval)); traceLast = .distantPast; traceOn = true
+        scanMsg = "Mitschnitt läuft."
+    }
+    func stopTrace() { traceOn = false; scanMsg = "Mitschnitt beendet." }
+    func clearTrace() { try? FileManager.default.removeItem(at: Self.traceURL); traceCount = 0 }
+
+    private func runTrace() async throws {
+        traceLast = Date()
+        let cfg = traceCfg
+        try await setGroup(cfg.group); group = cfg.group
+        var parts: [String] = []
+        for d in cfg.dids {
+            if !traceOn { break }
+            let raw: String
+            do { raw = try await send("22" + d, timeout: 2.5) } catch OBDError.disconnected { throw OBDError.disconnected } catch { parts.append("\(d)=–"); continue }
+            if let b = Self.parse(raw, prefix: "62" + d), !b.isEmpty { parts.append("\(d)=" + b.map { String(format: "%02X", $0) }.joined()) } else { parts.append("\(d)=–") }
+        }
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let live = "v=\(fmt(speed, 0)) soc=\(fmt(soc, 1)) P=\(fmt(power, 1)) bt=\(fmt(batTemp, 1))"
+        let line = "TRACE \(f.string(from: Date())) \(live) | " + parts.joined(separator: " ") + "\n"
+        if let h = try? FileHandle(forWritingTo: Self.traceURL) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? line.write(to: Self.traceURL, atomically: true, encoding: .utf8) }
+        traceCount += 1
+    }
+
     // MARK: ELM327
 
     private func feed(_ s: String) {
@@ -342,7 +455,7 @@ final class OBDSession: ObservableObject {
                 let r = try await send(c, timeout: c == "ATZ" ? 6 : 3)
                 log("\(c) → \(r.replacingOccurrences(of: "\r", with: " ").trimmingCharacters(in: .whitespacesAndNewlines))")
             }
-            var group = ""
+            group = ""
             var cycle = 0
             var skip: [String: Int] = [:], backoff: [String: Int] = [:]
             var cellNext = 0
@@ -350,6 +463,8 @@ final class OBDSession: ObservableObject {
                 cycle += 1
                 var got = 0
                 if dtcJob { dtcJob = false; try await dtcScan(); group = ""; skip = [:] }
+                if scanParams != nil, scanBusy { try await runScan(); skip = [:] }
+                if traceOn, Date().timeIntervalSince(traceLast) >= traceCfg.interval { try await runTrace(); skip = [:] }
                 for p in Self.pids {
                     if Task.isCancelled { return }
                     if cycle > 1 && cycle % p.every != 0 { continue }

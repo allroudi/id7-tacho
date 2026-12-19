@@ -662,6 +662,9 @@ struct ConnectionView: View {
                             }
                         }
                     }
+                    Section("Labor") {
+                        NavigationLink("Wertesuche & Mitschnitt") { LabView() }
+                    }
                     Section("Darstellung") {
                         Picker("Nachtmodus", selection: $nightSetting) { Text("Auto").tag(0); Text("Aus").tag(1); Text("An").tag(2) }.pickerStyle(.segmented)
                         Toggle("Fokus-Modus (nur Tempo, Eco, Ladestand)", isOn: $focusSetting)
@@ -722,5 +725,61 @@ struct TempView: View {
             }
             .navigationTitle("Temperaturen")
         }
+    }
+}
+
+
+// MARK: Labor: Wertesuche & Mitschnitt
+
+struct LabView: View {
+    @EnvironmentObject var obd: OBDSession
+    @AppStorage("labGroup") private var group = "bms"
+    @AppStorage("labFrom") private var from = "1E00"
+    @AppStorage("labTo") private var to = "1E3F"
+    @AppStorage("labTargets") private var targets = "57 101"
+    @AppStorage("labTraceGroup") private var tGroup = "bms"
+    @AppStorage("labDids") private var dids = "1E0E 1E0F 1E17 1E18 1E19 1E1A 1E1B 1E1C 1E3B 1E3E 028C 2A0B 189D 1620"
+    @AppStorage("labInterval") private var interval = 30.0
+    @AppStorage("labPreset") private var presetIdx = 0
+
+    private static let presets: [(String, String, String)] = [("bms", "1E00", "1E3F"), ("bms", "1E00", "1EFF"), ("bms", "1F00", "1FFF"), ("bms", "7400", "74FF"), ("bms", "5100", "51FF"), ("drive", "2A00", "2AFF"), ("bms", "2A00", "2AFF")]
+
+    var body: some View {
+        List {
+            Section("Wertesuche") {
+                Text("Zeigt das Auto einen Wert an (z. B. Reichweite 310 km), sucht die App im gewählten Bereich nach Kennungen, die diesen Wert enthalten. Nur im Stand, nur lesend.").font(.footnote).foregroundStyle(.secondary)
+                Picker("Steuergerät", selection: $group) { ForEach(["bms", "e710", "drive", "hvac"], id: \.self) { Text($0).tag($0) } }
+                HStack { Text("Von"); TextField("1E00", text: $from).textInputAutocapitalization(.characters).autocorrectionDisabled(); Text("bis"); TextField("1E3F", text: $to).textInputAutocapitalization(.characters).autocorrectionDisabled() }.font(.body.monospaced())
+                TextField("Gesuchte Werte (bis 4)", text: $targets).keyboardType(.numbersAndPunctuation)
+                Button("Schnelllade-Suche (nächster Vorgabebereich \(presetIdx % Self.presets.count + 1)/\(Self.presets.count))") {
+                    let p = Self.presets[presetIdx % Self.presets.count]; presetIdx += 1
+                    group = p.0; from = p.1; to = p.2; targets = "57 101"
+                    obd.startScan(group: group, from: from, to: to, targets: targets)
+                }.disabled(obd.scanBusy)
+                HStack {
+                    Button("Suchlauf starten") { obd.startScan(group: group, from: from, to: to, targets: targets) }.disabled(obd.scanBusy)
+                    Spacer()
+                    Button("Abbrechen", role: .destructive) { obd.stopScan() }.disabled(!obd.scanBusy)
+                }
+                if !obd.scanMsg.isEmpty { Text(obd.scanMsg).font(.footnote) }
+                ForEach(Array(obd.scanResults.enumerated()), id: \.offset) { _, r in Text(r).font(.system(.footnote, design: .monospaced)).textSelection(.enabled) }
+                if !obd.scanResults.isEmpty { Button("Treffer kopieren") { UIPasteboard.general.string = obd.scanResults.joined(separator: "\n") } }
+            }
+            Section("Mitschnitt") {
+                Text("Schreibt in festem Takt eine Zeile mit Tempo, Ladestand, Leistung, Batterietemperatur und den gewählten Kennungen. Läuft auch während der Fahrt, ist aber nur lesend.").font(.footnote).foregroundStyle(.secondary)
+                Picker("Steuergerät", selection: $tGroup) { ForEach(["bms", "e710", "drive", "hvac"], id: \.self) { Text($0).tag($0) } }
+                TextField("Kennungen (4-stellig hex)", text: $dids, axis: .vertical).font(.body.monospaced()).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                Stepper("Takt: \(Int(interval)) s", value: $interval, in: 10...120, step: 5)
+                Button(obd.traceOn ? "Mitschnitt beenden" : "Mitschnitt starten") {
+                    if obd.traceOn { obd.stopTrace() } else { obd.startTrace(group: tGroup, dids: dids, interval: interval) }
+                }
+                Text("Zeilen gespeichert: \(obd.traceCount)").font(.footnote.monospacedDigit())
+                if !obd.traceText.isEmpty {
+                    ShareLink("Mitschnitt teilen", item: obd.traceText)
+                    Button("Mitschnitt löschen", role: .destructive) { obd.clearTrace() }
+                }
+            }
+        }
+        .navigationTitle("Labor")
     }
 }
