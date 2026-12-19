@@ -60,20 +60,20 @@ final class OBDSession: ObservableObject {
 
     // MARK: Messwerte (nur frische Werte zählen)
 
-    func get(_ k: String, maxAge: TimeInterval = 5) -> Double? {
+    func val(_ k: String, maxAge: TimeInterval = 5) -> Double? {
         guard let e = values[k], Date().timeIntervalSince(e.t) <= maxAge else { return nil }
         return e.v
     }
-    var speed: Double? { get("speed", maxAge: 3) }
-    var current: Double? { get("current", maxAge: 5) }
-    var voltage: Double? { get("voltage", maxAge: 8) }
-    var soc: Double? { get("soc", maxAge: 60) }
-    var batTemp: Double? { get("batTemp", maxAge: 120).flatMap { (-40...80).contains($0) ? $0 : nil } }
+    var speed: Double? { val("speed", maxAge: 3) }
+    var current: Double? { val("current", maxAge: 5) }
+    var voltage: Double? { val("voltage", maxAge: 8) }
+    var soc: Double? { val("soc", maxAge: 60) }
+    var batTemp: Double? { val("batTemp", maxAge: 120).flatMap { (-40...80).contains($0) ? $0 : nil } }
     /// Leistung in kW (positiv = Entladen/Fahren, negativ = Rekuperation/Laden)
     var power: Double? { if let v = voltage, let i = current { return v * i / 1000 } else { return nil } }
     var charging: Bool { if let s = speed, let p = power { return s < 1 && p <= -1.5 } else { return false } }
     var rangeKm: Double? {
-        let r = get("range", maxAge: 600) ?? get("range2", maxAge: 600)
+        let r = val("range", maxAge: 600) ?? val("range2", maxAge: 600)
         return r.flatMap { (0...1000).contains($0) ? $0 : nil }
     }
 
