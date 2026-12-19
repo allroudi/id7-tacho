@@ -74,6 +74,24 @@ final class OBDSession: ObservableObject {
     private var tickTask: Task<Void, Never>?
     private var saveCount = 0
 
+    // Fahrt-Durchschnitt (aus Leistung × Zeit und Tempo × Zeit, netto inkl. Rekuperation)
+    @Published private(set) var tripKm = UserDefaults.standard.double(forKey: "id7tripKm")
+    @Published private(set) var tripKWh = UserDefaults.standard.double(forKey: "id7tripKWh")
+    private var lastTripTick = Date()
+    private var chargingSince: Date?
+    /// Ø-Verbrauch in kWh/100 km, erst ab 0,5 km Strecke
+    var tripAvg: Double? { tripKm >= 0.5 ? tripKWh / tripKm * 100 : nil }
+    func resetTrip() { tripKm = 0; tripKWh = 0; saveTrip() }
+    private func saveTrip() { UserDefaults.standard.set(tripKm, forKey: "id7tripKm"); UserDefaults.standard.set(tripKWh, forKey: "id7tripKWh") }
+    private func tripTick() {
+        let now = Date(); let dt = min(3, now.timeIntervalSince(lastTripTick)); lastTripTick = now
+        if charging { if chargingSince == nil { chargingSince = now }; if now.timeIntervalSince(chargingSince!) > 60, tripKm > 0 { resetTrip() }; return }   // neue Fahrt nach dem Laden
+        chargingSince = nil
+        guard let sp = speed, let p = power else { return }
+        tripKm += sp * dt / 3600
+        tripKWh += p * dt / 3600
+    }
+
     // Fehlerspeicher
     @Published private(set) var dtcResults: [DTCEcuResult] = []
     @Published private(set) var dtcBusy = false
@@ -171,6 +189,8 @@ final class OBDSession: ObservableObject {
 
     private func tick() {
         pushLive()
+        tripTick()
+        if saveCount % 10 == 0 { saveTrip() }
         locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
         locator.housekeeping()
         if road.gps != locator.stableRoad { road.gps = locator.stableRoad }

@@ -302,7 +302,7 @@ struct EcoCard: View {
                 .frame(maxHeight: .infinity)
             EcoScale(window: road.window, green: st.green, yellow: st.yellow, vopt: st.vopt, speed: idle ? nil : obd.speed)
                 .opacity(idle ? 0.5 : 1)
-            if !compact { footer(st) }
+            footer(st)
         }
         .card(idle ? Color.clear : col)
         .contentShape(Rectangle())
@@ -367,14 +367,27 @@ struct EcoCard: View {
     private func footer(_ st: EcoState) -> some View {
         let now: Double? = obd.consNow.map { max(-99, min(99, $0)) }
         let regen = (now ?? 0) < 0
-        let nowS = now == nil ? "–" : regen ? VW.regen : fmt(now, 1)
+        let nowS = now == nil ? "–" : regen ? "Rekup." : fmt(now, 1)
+        let avgS = fmt(obd.tripAvg, 1)
         let extra = obd.ecoExtraKm.map { " · +\($0) km" } ?? ""
-        return ViewThatFits(in: .horizontal) {
-            Text("\(VW.consumption) \(nowS) · Eco \(fmt(st.costOpt, 1)) kWh/100 km\(extra)").lineLimit(1)
-            Text("\(nowS) / \(fmt(st.costOpt, 1)) kWh").lineLimit(1)
+        func col(_ cap: String, _ v: String, _ c: Color = .white) -> some View {
+            VStack(spacing: 0) {
+                Text(cap).font(.caption2.weight(.semibold)).foregroundStyle(Color.white.opacity(0.55))
+                Text(v).font(.callout.weight(.bold).monospacedDigit()).foregroundStyle(c)
+            }.frame(maxWidth: .infinity)
         }
-        .font(.callout.weight(.semibold).monospacedDigit())
-        .foregroundStyle(Color.white.opacity(0.85))
+        return ViewThatFits(in: .horizontal) {
+            if !compact {
+                VStack(spacing: 2) {
+                    HStack(spacing: 0) { col(VW.consumption, nowS); col("Ø Fahrt", avgS); col("Eco", fmt(st.costOpt, 1), .green) }
+                    Text("kWh/100 km" + extra).font(.caption2).foregroundStyle(Color.white.opacity(0.55))
+                }
+            }
+            Text("\(nowS) · Ø \(avgS) · Eco \(fmt(st.costOpt, 1))").font(.callout.weight(.semibold).monospacedDigit()).lineLimit(1)
+        }
+        .foregroundStyle(Color.white.opacity(0.9))
+        .contentShape(Rectangle())
+        .onLongPressGesture { obd.resetTrip() }
     }
 }
 
