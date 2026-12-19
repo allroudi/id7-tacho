@@ -118,7 +118,7 @@ struct AkkuTile: View {
             Spacer(minLength: 0)
             VStack(spacing: 4) {
                 row("Reichweite", f(obd.rangeKm) + " km")
-                row("Kapazität aktuell", f(obd.energyKWh, 1) + " kWh")
+                row("Energie", f(obd.energyKWh, 1) + " kWh")
                 row("Temperatur", f(obd.batTemp, 1) + " °C")
             }
         }
@@ -129,9 +129,9 @@ struct AkkuTile: View {
 
     private func row(_ t: String, _ v: String) -> some View {
         HStack {
-            Text(t).font(.footnote).foregroundStyle(.secondary)
-            Spacer()
-            Text(v).font(.system(size: 20, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(t).font(.footnote).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            Spacer(minLength: 4)
+            Text(v).font(.system(size: 19, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         }
     }
 }
