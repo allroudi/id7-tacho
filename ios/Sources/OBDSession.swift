@@ -168,7 +168,7 @@ final class OBDSession: ObservableObject {
     }
 
     /// Antwort „62 xx xx <Daten>“ zerlegen (mehrzeilige ISO-TP-Antworten, ATH0/ATS0)
-    static func parse(_ raw: String, prefix: String) -> [UInt8]? {
+    nonisolated static func parse(_ raw: String, prefix: String) -> [UInt8]? {
         let up = raw.uppercased()
         for bad in ["NO DATA", "UNABLE", "ERROR", "?", "BUFFER FULL"] where up.contains(bad) { return nil }
         var lines: [String] = []
