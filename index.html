@@ -302,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v47</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v48</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -323,10 +323,10 @@
   <details id="scanBox" style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">Wert suchen (z. B. Reichweite)</summary>
     <p style="margin-top:6px">Fragt nur lesend einen Bereich von Datenkennungen ab und meldet, wo die gesuchte Zahl vorkommt. Nur im Stand mit Verbindung, dauert einige Minuten, die Anzeige pausiert dabei.</p>
     <label for="scTarget">Gesuchte Werte (wie im Auto angezeigt, mehrere mit Komma, z. B. 57, 101)</label>
-    <input id="scTarget" value="189" inputmode="decimal" autocomplete="off">
+    <input id="scTarget" value="57, 112" inputmode="decimal" autocomplete="off">
     <label for="scEcu">Steuergerät</label>
-    <select id="scEcu"><option value="e710">0x710 Bordnetz/Energie</option><option value="bms">0x7B Batterie (BMS)</option><option value="kombi">0x76 Fahrzeug/Kombi</option><option value="drive">0x7C Antrieb</option><option value="hvac">0x746 Klima</option></select>
-    <div class="row"><div><label for="scFrom">Von (hex)</label><input id="scFrom" value="2A00" autocomplete="off" autocapitalize="characters"></div><div><label for="scTo">Bis (hex)</label><input id="scTo" value="2AFF" autocomplete="off" autocapitalize="characters"></div></div>
+    <select id="scEcu"><option value="e710">0x710 Bordnetz/Energie</option><option value="bms" selected>0x7B Batterie (BMS)</option><option value="kombi">0x76 Fahrzeug/Kombi</option><option value="drive">0x7C Antrieb</option><option value="hvac">0x746 Klima</option></select>
+    <div class="row"><div><label for="scFrom">Von (hex)</label><input id="scFrom" value="1E00" autocomplete="off" autocapitalize="characters"></div><div><label for="scTo">Bis (hex)</label><input id="scTo" value="1E3F" autocomplete="off" autocapitalize="characters"></div></div>
     <div class="row"><button id="bPreset" type="button" class="primary">Schnelllade-Suche (Vorgabe)</button></div>
     <div class="row"><button id="bScan" type="button">Suchlauf starten</button><button id="bScanStop" type="button">Abbrechen</button></div>
     <div id="scMsg" style="margin-top:6px"></div><div id="scRes" style="margin-top:6px;font-size:12px;white-space:pre-wrap"></div>
@@ -344,7 +344,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v47</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v48</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -1320,7 +1320,7 @@ async function runScan(){
   } finally { try{ await send("ATST32", 3000); }catch(e){} scanBusy = false; }
 }
 $("bScan").onclick = () => { if (!polling){ $("scMsg").textContent = "Erst mit dem Adapter verbinden."; return; } if (scanBusy || scanJob) return; if (isFresh("speed") && metrics.speed > 5){ $("scMsg").textContent = "Nur im Stand möglich."; return; } scanJob = true; $("scRes").textContent = ""; $("scMsg").textContent = "Startet nach der laufenden Abfrage …"; };
-const SCAN_PRESETS = [["bms","1E00","1EFF"],["bms","1F00","1FFF"],["bms","7400","74FF"],["bms","5100","51FF"],["kombi","2A00","2AFF"],["bms","2A00","2AFF"]];
+const SCAN_PRESETS = [["bms","1E00","1E3F"],["bms","1E00","1EFF"],["bms","1F00","1FFF"],["bms","7400","74FF"],["bms","5100","51FF"],["kombi","2A00","2AFF"],["bms","2A00","2AFF"]];
 let scanPi = 0;
 $("bPreset").onclick = () => {
   const [g, a, b] = SCAN_PRESETS[scanPi % SCAN_PRESETS.length]; scanPi++;
