@@ -308,7 +308,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v54</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v55</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -351,7 +351,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v54</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v55</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -1103,12 +1103,17 @@ async function openBle(mode){   // mode: "pick" (Auswahl), "last" (letzter Adapt
   if (!dev && mode === "auto") throw new Error("Auto-Verbindung nicht möglich – bitte „Verbinden“ tippen.");
   if (!dev){
   log("requestDevice …");
-  try{ dev = await navigator.bluetooth.requestDevice(mode === "last" && sv && sv.name ? {filters:[{name:sv.name}], optionalServices:opt} : {acceptAllDevices:true, optionalServices:opt}); }
+  try{
+    if (mode === "last" && sv && sv.name){
+      try{ dev = await navigator.bluetooth.requestDevice({filters:[{name:sv.name}], optionalServices:opt}); }
+      catch(e1){ log("Namensfilter ohne Treffer (" + ((e1 && (e1.name || e1.message)) || "leer") + ") – zeige alle Geräte"); dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:opt}); }
+    } else dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:opt});
+  }
   catch(e){ throw new Error(e && e.message ? e.message : "Auswahl abgebrochen oder von Bluefy ohne Grund abgelehnt (Bluetooth in iOS-Einstellungen für Bluefy erlaubt?)"); }
   }
   log("Gerät gewählt: " + (dev.name || dev.id));
   setStatus("Verbinde mit " + (dev.name || "Adapter") + " …", "");
-  const srv = await Promise.race([dev.gatt.connect(), new Promise((_, rej) => setTimeout(() => rej(new Error("Adapter antwortet nicht. Ist Car Scanner Pro noch verbunden? Zündung an?")), 12000))]);
+  const srv = await Promise.race([dev.gatt.connect().catch(e => { throw new Error((e && e.message) || "Adapter nicht erreichbar. Zündung an? Andere OBD-App beendet? Adapter kurz abziehen und neu einstecken."); }), new Promise((_, rej) => setTimeout(() => rej(new Error("Adapter antwortet nicht. Ist Car Scanner Pro noch verbunden? Zündung an?")), 12000))]);
   log("GATT verbunden");
   try{ localStorage.setItem("id7dev", JSON.stringify({ id: dev.id, name: dev.name || "" })); }catch(e){}
   try{ const all = await srv.getPrimaryServices(); log("Dienste: " + all.map(x => x.uuid.slice(0,8)).join(", ")); }catch(e){ log("Dienste nicht lesbar: " + e.message); }
@@ -1309,7 +1314,7 @@ async function connect(kind, mode){
     if ($("dlg").open) $("dlg").close(); log("Starte Initialisierung");
     await initAndPoll();
   }catch(e){
-    const m = (e && e.message) || "unbekannter Fehler"; log("✗ " + ((e && e.name) || "") + ": " + m); setStatus(m, "");
+    const m = (e && e.message) || (e && e.name) || "Kein Adapter gefunden oder Auswahl abgebrochen"; log("✗ " + ((e && e.name) || "") + ": " + m); setStatus(m, "");
     if (mode === "auto"){ transport = null; return; } $("err").style.color = "var(--bad)"; $("err").textContent = "Fehler: " + m; if (!$("dlg").open) $("dlg").showModal();
   }
 }
