@@ -248,7 +248,7 @@ final class OBDSession: ObservableObject {
                 let v = 92 + 18 * sin(t / 6)
                 let now = Date()
                 self.values["speed"] = (v, now); self.values["voltage"] = (352, now); self.values["current"] = (80 + 40 * sin(t / 6), now)
-                self.values["soc"] = (62, now); self.values["batTemp"] = (14.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
+                self.values["soc"] = (ProcessInfo.processInfo.arguments.contains("-demo-low") ? 18 : 62, now); self.values["batTemp"] = (14.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
                 self.status = "Verbunden: Demo ✓"
                 t += 1
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
