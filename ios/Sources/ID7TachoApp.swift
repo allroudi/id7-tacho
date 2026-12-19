@@ -19,7 +19,13 @@ struct ID7TachoApp: App {
             ContentView()
                 .environmentObject(obd)
                 .preferredColorScheme(.dark)
-                .onAppear { notifDelegate.onTap = { if OBDSession.chargeAppEnabled { obd.askChargeApp = true } }; UNUserNotificationCenter.current().delegate = notifDelegate; UIApplication.shared.isIdleTimerDisabled = true; if !OBDSession.warnLevels().isEmpty { OBDSession.requestNotificationPermission() } }   // Display bleibt an (Halterung an der Scheibe)
+                .onAppear { notifDelegate.onTap = { if OBDSession.chargeAppEnabled { obd.askChargeApp = true } }; UNUserNotificationCenter.current().delegate = notifDelegate; UIApplication.shared.isIdleTimerDisabled = true;
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-landscape"), let sc = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                        sc.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+                    }
+                    #endif
+                    if !OBDSession.warnLevels().isEmpty { OBDSession.requestNotificationPermission() } }   // Display bleibt an (Halterung an der Scheibe)
         }
     }
 }
