@@ -74,22 +74,48 @@ final class OBDSession: ObservableObject {
     private var tickTask: Task<Void, Never>?
     private var saveCount = 0
 
-    // Fahrt-Durchschnitt (aus Leistung × Zeit und Tempo × Zeit, netto inkl. Rekuperation)
-    @Published private(set) var tripKm = UserDefaults.standard.double(forKey: "id7tripKm")
-    @Published private(set) var tripKWh = UserDefaults.standard.double(forKey: "id7tripKWh")
+    // Laufende Fahrt (Summen aus Leistung × Zeit und Tempo × Zeit, netto inkl. Rekuperation)
+    let trips = TripStore()
+    @Published private(set) var cur: TripRecord = {
+        if let d = UserDefaults.standard.data(forKey: "id7curTrip"), let t = try? JSONDecoder().decode(TripRecord.self, from: d) { return t }
+        return TripRecord()
+    }()
+    var tripKm: Double { cur.km }
+    var tripKWh: Double { cur.kWh }
     private var lastTripTick = Date()
     private var chargingSince: Date?
+    private var offlineSince: Date?
+    private var lastEff: Int?
     /// Ø-Verbrauch in kWh/100 km, erst ab 0,5 km Strecke
-    var tripAvg: Double? { tripKm >= 0.5 ? tripKWh / tripKm * 100 : nil }
-    func resetTrip() { tripKm = 0; tripKWh = 0; saveTrip() }
-    private func saveTrip() { UserDefaults.standard.set(tripKm, forKey: "id7tripKm"); UserDefaults.standard.set(tripKWh, forKey: "id7tripKWh") }
+    var tripAvg: Double? { cur.avgCons }
+    func resetTrip() { finishTrip() }
+    /// Beendet die laufende Fahrt; ab 0,5 km wird sie im Fahrtenprotokoll gespeichert.
+    func finishTrip() {
+        if cur.km >= 0.5 { trips.add(cur) }
+        cur = TripRecord(); saveTrip()
+    }
+    private func saveTrip() { if let d = try? JSONEncoder().encode(cur) { UserDefaults.standard.set(d, forKey: "id7curTrip") } }
     private func tripTick() {
         let now = Date(); let dt = min(3, now.timeIntervalSince(lastTripTick)); lastTripTick = now
-        if charging { if chargingSince == nil { chargingSince = now }; if now.timeIntervalSince(chargingSince!) > 60, tripKm > 0 { resetTrip() }; return }   // neue Fahrt nach dem Laden
+        if cur.km > 0, now.timeIntervalSince(cur.end) > 1800 { finishTrip() }                    // liegen gebliebene Fahrt (z. B. App war beendet)
+        if link.state != .ready {
+            if offlineSince == nil { offlineSince = now }
+            if cur.km > 0, now.timeIntervalSince(offlineSince!) > 600 { finishTrip() }       // Auto aus / Adapter weg
+            return
+        }
+        offlineSince = nil
+        if charging { if chargingSince == nil { chargingSince = now }; if now.timeIntervalSince(chargingSince!) > 60, cur.km > 0 { finishTrip() }; return }   // neue Fahrt nach dem Laden
         chargingSince = nil
         guard let sp = speed, let p = power else { return }
-        tripKm += sp * dt / 3600
-        tripKWh += p * dt / 3600
+        if cur.km == 0 && sp > 1 { cur.start = now; cur.socStart = soc }
+        cur.km += sp * dt / 3600
+        cur.kWh += p * dt / 3600
+        if p < 0 { cur.regenKWh += -p * dt / 3600 }
+        if sp > 1 { cur.movingSec += dt }
+        cur.maxSpeed = max(cur.maxSpeed, sp)
+        if sp >= 20, let e = lastEff { cur.effSum += Double(e); cur.effN += 1 }
+        if let sc = soc { cur.socEnd = sc }
+        cur.end = now
     }
 
     // Fehlerspeicher
@@ -184,6 +210,7 @@ final class OBDSession: ObservableObject {
             speed: speed.map { Int($0.rounded()) }, power: power.map { ($0 * 10).rounded() / 10 },
             soc: soc.map { Int($0.rounded()) }, rangeKm: rangeKm.map { Int($0.rounded()) },
             hint: hint, delta: delta, eff: st.eff, ecoSpeed: st.vopt, connected: link.state == .ready)
+        lastEff = st.eff
         live.update(cs, appActive: UIApplication.shared.applicationState == .active)
     }
 

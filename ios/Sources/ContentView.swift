@@ -16,17 +16,20 @@ struct ContentView: View {
     @StateObject private var night = NightMode()
     @AppStorage("id7night") private var nightSetting = 0      // 0 Auto, 1 Aus, 2 An
     @State private var tab = 0
+    @State private var batSeg = 0
+    private func updateVisible() { obd.cellsVisible = (tab == 1 && batSeg == 0); obd.tempVisible = (tab == 1 && batSeg == 1) }
     private var dim: Bool { nightSetting == 2 || (nightSetting == 0 && night.autoNight) }
 
     var body: some View {
         TabView(selection: $tab) {
-            DashboardView(tab: $tab).tabItem { Label("Anzeige", systemImage: "gauge.with.dots.needle.67percent") }.tag(0)
-            CellsView().tabItem { Label("Zellen", systemImage: "square.grid.3x3") }.tag(1)
-            TempView().tabItem { Label("Temp.", systemImage: "thermometer.medium") }.tag(4)
+            DashboardView(tab: $tab, batSeg: $batSeg).tabItem { Label("Anzeige", systemImage: "gauge.with.dots.needle.67percent") }.tag(0)
+            BatteryView(seg: $batSeg).tabItem { Label("Batterie", systemImage: "battery.100") }.tag(1)
+            TripsView(store: obd.trips).tabItem { Label("Fahrten", systemImage: "road.lanes") }.tag(5)
             DTCView().tabItem { Label("Fehler", systemImage: "exclamationmark.triangle") }.tag(3)
             ConnectionView().tabItem { Label("Adapter", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
         }
-        .onChange(of: tab) { _, t in obd.cellsVisible = (t == 1); obd.tempVisible = (t == 4) }
+        .onChange(of: tab) { _, _ in updateVisible() }
+        .onChange(of: batSeg) { _, _ in updateVisible() }
         .opacity(dim ? 0.68 : 1)
         .background(Color.black.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.4), value: dim)
@@ -396,6 +399,7 @@ struct EcoCard: View {
 struct DashboardView: View {
     @EnvironmentObject var obd: OBDSession
     @Binding var tab: Int
+    @Binding var batSeg: Int
     @AppStorage("id7focus") private var focus = false
     @Environment(\.verticalSizeClass) private var vsc
     private var landscape: Bool { vsc == .compact }
@@ -415,8 +419,9 @@ struct DashboardView: View {
     private var menu: some View {
         Menu {
             Button(focus ? "Alle Kacheln" : "Fokus-Modus") { focus.toggle() }
-            Button("Zellen") { tab = 1 }
-            Button("Temperaturen") { tab = 4 }
+            Button("Zellen") { batSeg = 0; tab = 1 }
+            Button("Temperaturen") { batSeg = 1; tab = 1 }
+            Button("Fahrten") { tab = 5 }
             Button("Fehler") { tab = 3 }
             Button("Adapter") { tab = 2 }
         } label: { Image(systemName: "ellipsis.circle").font(.title2) }
@@ -583,6 +588,16 @@ struct DTCView: View {
 }
 
 // MARK: Zellen
+
+struct BatteryView: View {
+    @Binding var seg: Int
+    var body: some View {
+        VStack(spacing: 6) {
+            Picker("", selection: $seg) { Text("Zellen").tag(0); Text("Temperaturen").tag(1) }.pickerStyle(.segmented).padding(.horizontal)
+            if seg == 0 { CellsView() } else { TempView() }
+        }
+    }
+}
 
 struct CellsView: View {
     @EnvironmentObject var obd: OBDSession
