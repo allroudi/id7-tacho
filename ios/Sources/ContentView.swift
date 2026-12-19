@@ -394,6 +394,7 @@ struct DashboardView: View {
             Circle().fill(statusDot).frame(width: 8, height: 8)
             Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
             Spacer()
+            Button { focus.toggle() } label: { Image(systemName: focus ? "square.grid.2x2" : "scope").font(.title3) }
         }
     }
 
@@ -419,6 +420,25 @@ struct DashboardView: View {
     }
 
     private func portraitLayout(_ s: CGSize) -> some View {
+        if focus { return AnyView(portraitFocus(s)) }
+        return AnyView(portraitNormal(s))
+    }
+
+    private func portraitFocus(_ s: CGSize) -> some View {
+        VStack(spacing: 10) {
+            header
+            SpeedView(speed: obd.speed).frame(height: s.height * 0.40)
+            EcoCard(compact: false).frame(height: s.height * 0.32)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) { CardLabel(VW.soc); BigValue(text: fmt(obd.soc) + " %", color: .green, size: 48) }.frame(maxWidth: .infinity)
+                VStack(spacing: 0) { CardLabel(VW.range); BigValue(text: fmt(obd.rangeKm) + " km", size: 48) }.frame(maxWidth: .infinity)
+            }
+            .frame(maxHeight: .infinity).card()
+        }
+        .padding(.horizontal, 16).padding(.top, 4)
+    }
+
+    private func portraitNormal(_ s: CGSize) -> some View {
         VStack(spacing: 10) {
             header
             SpeedView(speed: obd.speed).frame(height: s.height * 0.30)
