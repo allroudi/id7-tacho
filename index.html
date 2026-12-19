@@ -302,7 +302,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v45</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v46</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -344,7 +344,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v45</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v46</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -388,7 +388,7 @@
 /* ============ Zustand ============ */
 const metrics = {            // Rohwerte (null = keine Daten)
   speed:null, soc:null, power:null, batTemp:null, voltage:null, current:null, range:null, range2:null, odo:null,
-  cVmax:null, cVmin:null, cIdMax:null, cIdMin:null, energy:null, capObd:null, chgI:null, chgPow:null, fq0:null, fq1:null,
+  cVmax:null, cVmin:null, cIdMax:null, cIdMin:null, energy:null, capObd:null, chgI:null, chgPow:null,
   bIn:null, bOut:null, mot:null, rot:null, drvIn:null, drvEcu:null, acPow:null, acRpm:null, evap:null, cabin:null, outT:null
 };
 const mts = {};              // Zeitstempel (ms) der letzten gültigen Messung je Wert – erkennt veraltete Daten (Auto aus)
@@ -821,9 +821,7 @@ const TILES = [
   ["c100", "Kosten/100 km",   "€"],
   ["temp", "Akku",            "°C"],
   ["eco",  "Eco-Tempo", "km/h"],
-  ["chg",  "Ladeleistung", "kW"],
-  ["fq0",  "Test 5170 (Laden jetzt?)", "kW"],
-  ["fq1",  "Test 5171 (mit Heizung?)", "kW"]
+  ["chg",  "Ladeleistung", "kW"]
 ];
 $("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"||k==="temp"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
 
@@ -958,9 +956,8 @@ function renderDigital(){
   setC($("tile_eco"), "old", ei != null && !ei.learned);
   const mx = metrics.chgPow != null && metrics.chgPow >= 0 && metrics.chgPow <= 400 ? Math.round(metrics.chgPow) : null;
   if (!$chgLb) $chgLb = document.querySelector("#tile_chg .lb");
-  setT2($chgLb, charging ? "Lädt jetzt" + (mx != null ? " · max. " + mx : "") : "Ladeleistung (max.)");
-  setT("t_chg", charging ? String(Math.round(Math.abs(shown.power))) : mx != null ? String(mx) : "–");
-  setT("t_fq0", metrics.fq0 != null ? nf(metrics.fq0, 1) : "–"); setT("t_fq1", metrics.fq1 != null ? nf(metrics.fq1, 1) : "–");
+  setT2($chgLb, "Ladeleistung");
+  setT("t_chg", charging ? String(Math.round(Math.abs(shown.power))) : "–");
   setC($dBatt.tile_temp, "old", ti != null && !isFresh("batTemp", 120000));
 }
 
@@ -1155,9 +1152,6 @@ const STD_PIDS = [
   {key:"batTemp", header:null, cmd:"222A0B", formula:"A/2-40",                                every:8},
   // opt:true = am ID.7 noch nicht bestätigt → bei NO DATA wachsende Pause (bremst Speed nicht dauerhaft aus)
   // Max. Ladestrom laut Batteriemanagement (OBDb ID4_HVBAT_I_LIM_CHG, ÷5 A) → mögliche Ladeleistung = Spannung × Strom
-  // Kandidaten für „Aktuelle Schnellladefähigkeit“ (Test, DID 5170/5171 am Batteriemanagement, ×0,25 kW)
-  {key:"fq0",     header:null, cmd:"225170", formula:"(A*256+B)/4",                           every:15, opt:true},
-  {key:"fq1",     header:null, cmd:"225171", formula:"(A*256+B)/4",                           every:15, opt:true},
   {key:"chgI",    header:null, cmd:"221E1B", formula:"(A*256+B)/5",                           every:8, opt:true},
   // Reichweite (Steuergerät 0x710). Laut OBDb 16 Bit ab Byte A; WiCAN liest ab Byte B – beide Varianten abgedeckt (N = Anzahl Datenbytes).
   {key:"range",   group:"e710",  cmd:"222AB6", formula:"A*256+B",                              every:60, opt:true},
