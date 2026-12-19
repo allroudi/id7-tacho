@@ -184,6 +184,16 @@ final class OBDSession: ObservableObject {
 
     // MARK: Warnung bei niedrigem Ladestand
     /// Stufe, ab der gewarnt wird (aktive Warnung), nil = keine
+    @Published var askChargeApp = false
+    static let defaultChargeLink = "shortcuts://run-shortcut?name=Spitzenlader"
+    /// Öffnet die Lade-App (frei einstellbarer Link); schlägt das fehl, Apple Karten mit Ladestationen in der Nähe
+    func openChargeApp() {
+        let link = UserDefaults.standard.string(forKey: "id7chargeLink") ?? Self.defaultChargeLink
+        let fallback = URL(string: "maps://?q=Ladestation")!
+        guard let u = URL(string: link.trimmingCharacters(in: .whitespaces)), u.scheme != nil else { UIApplication.shared.open(fallback); return }
+        UIApplication.shared.open(u) { ok in if !ok { UIApplication.shared.open(fallback) } }
+    }
+    static var chargeAppEnabled: Bool { UserDefaults.standard.object(forKey: "id7chargeAsk") as? Bool ?? true }
     @Published private(set) var lowSocLevel: Int?
     private var warned: Set<Int> = []
     static func warnLevels() -> [Int] {
@@ -205,8 +215,9 @@ final class OBDSession: ObservableObject {
         let body = "\(fmt(s, 0)) %" + (rangeKm.map { " · Reichweite ca. \(fmt($0, 0)) km" } ?? "")
         if UIApplication.shared.applicationState == .active {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            if Self.chargeAppEnabled { askChargeApp = true }
         } else {
-            let c = UNMutableNotificationContent(); c.title = "Ladestand niedrig"; c.body = body; c.sound = .default
+            let c = UNMutableNotificationContent(); c.title = "Ladestand niedrig"; c.body = body + (Self.chargeAppEnabled ? " – tippen, um Ladestationen zu suchen" : ""); c.sound = .default
             c.interruptionLevel = .timeSensitive
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "lowsoc\(l)", content: c, trigger: nil))
         }

@@ -30,6 +30,10 @@ struct ContentView: View {
         }
         .onChange(of: tab) { _, _ in updateVisible() }
         .onChange(of: batSeg) { _, _ in updateVisible() }
+        .confirmationDialog("Ladestand niedrig", isPresented: $obd.askChargeApp, titleVisibility: .visible) {
+            Button("Lade-App öffnen") { obd.openChargeApp() }
+            Button("Nicht jetzt", role: .cancel) {}
+        } message: { Text("Spitzenlader öffnen und Ladestationen anzeigen?") }
         .opacity(dim ? 0.68 : 1)
         .background(Color.black.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.4), value: dim)
@@ -661,6 +665,8 @@ struct ConnectionView: View {
         @AppStorage("id7warn") private var warnOn = true
         @AppStorage("id7warn1") private var warn1 = 20
         @AppStorage("id7warn2") private var warn2 = 10
+        @AppStorage("id7chargeAsk") private var chargeAsk = true
+        @AppStorage("id7chargeLink") private var chargeLink = OBDSession.defaultChargeLink
         var body: some View {
             NavigationStack {
                 List {
@@ -686,6 +692,12 @@ struct ConnectionView: View {
                         if warnOn {
                             Stepper("Erste Warnung bei \(warn1) %", value: $warn1, in: 5...50, step: 5)
                             Stepper("Zweite Warnung bei \(warn2) %", value: $warn2, in: 0...30, step: 5)
+                        }
+                        Toggle("Lade-App vorschlagen (nach Rückfrage)", isOn: $chargeAsk)
+                        if chargeAsk {
+                            TextField("Link der Lade-App", text: $chargeLink).textInputAutocapitalization(.never).autocorrectionDisabled().font(.footnote.monospaced())
+                            Button("Jetzt testen (öffnet die App)") { obd.openChargeApp() }
+                            Text("Spitzenlader hat keinen eigenen Link. Lege in der Kurzbefehle-App einen Kurzbefehl „Spitzenlader“ mit der Aktion „App öffnen“ an; der Standard-Link startet ihn. Ohne ihn öffnet sich Apple Karten mit Ladestationen. Es wird nichts an die Ziel-App übertragen.").font(.footnote)
                         }
                         Text("Ein Hinweis erscheint auf der Anzeige und – wenn die App im Hintergrund ist – als Mitteilung (dafür Mitteilungen erlauben). Während des Ladens und kurz danach bleibt es still.").font(.footnote)
                     }

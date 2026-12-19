@@ -1,15 +1,25 @@
 import SwiftUI
+import UserNotifications
+
+/// Tippt man auf die Warn-Mitteilung, fragt die App (noch einmal) nach, bevor sie die Lade-App öffnet.
+final class NotifDelegate: NSObject, UNUserNotificationCenterDelegate {
+    var onTap: (() -> Void)?
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+        if r.notification.request.identifier.hasPrefix("lowsoc") { await MainActor.run { onTap?() } }
+    }
+}
 
 @main
 struct ID7TachoApp: App {
     @StateObject private var obd = OBDSession()
+    private let notifDelegate = NotifDelegate()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(obd)
                 .preferredColorScheme(.dark)
-                .onAppear { UIApplication.shared.isIdleTimerDisabled = true; if !OBDSession.warnLevels().isEmpty { OBDSession.requestNotificationPermission() } }   // Display bleibt an (Halterung an der Scheibe)
+                .onAppear { notifDelegate.onTap = { if OBDSession.chargeAppEnabled { obd.askChargeApp = true } }; UNUserNotificationCenter.current().delegate = notifDelegate; UIApplication.shared.isIdleTimerDisabled = true; if !OBDSession.warnLevels().isEmpty { OBDSession.requestNotificationPermission() } }   // Display bleibt an (Halterung an der Scheibe)
         }
     }
 }
