@@ -91,6 +91,9 @@ final class OBDSession: ObservableObject {
         link.onData = { [weak self] s in MainActor.assumeIsolated { self?.feed(s) } }
         link.onReady = { [weak self] in MainActor.assumeIsolated { self?.startLoop() } }
         link.onLost = { [weak self] in MainActor.assumeIsolated { self?.stopLoop(); self?.status = "Adapter getrennt – verbinde neu …" } }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-demo") { startDemo() }
+        #endif
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -132,6 +135,25 @@ final class OBDSession: ObservableObject {
         let r = val("range", maxAge: 600) ?? val("range2", maxAge: 600)
         return r.flatMap { (0...1000).contains($0) ? $0 : nil }
     }
+
+    #if DEBUG
+    /// Nur Debug-Build mit Startparameter „-demo“: Beispielwerte für Bildschirmtests, keine Verbindung nötig
+    private func startDemo() {
+        Task { [weak self] in
+            var t = 0.0
+            while !Task.isCancelled {
+                guard let self else { return }
+                let v = 92 + 18 * sin(t / 6)
+                let now = Date()
+                self.values["speed"] = (v, now); self.values["voltage"] = (352, now); self.values["current"] = (80 + 40 * sin(t / 6), now)
+                self.values["soc"] = (62, now); self.values["batTemp"] = (14.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
+                self.status = "Verbunden: Demo ✓"
+                t += 1
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+    #endif
 
     // MARK: Eco-Tempo (jede Sekunde)
 
