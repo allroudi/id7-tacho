@@ -40,6 +40,23 @@ final class OBDSession: ObservableObject {
     @Published var status = "Starte …"
     @Published var cellsVisible = false
 
+    // Eco-Tempo + Straßentyp
+    @Published private(set) var eco: EcoModel = {
+        if let d = UserDefaults.standard.data(forKey: "id7eco"), let m = try? JSONDecoder().decode(EcoModel.self, from: d), m.S.allSatisfy({ $0.isFinite }) { return m }
+        return EcoModel()
+    }()
+    @Published private(set) var road = RoadDetector()
+    private var recentSpeeds: [Double] = []
+    private var tickTask: Task<Void, Never>?
+    private var saveCount = 0
+
+    // Fehlerspeicher
+    @Published private(set) var dtcResults: [DTCEcuResult] = []
+    @Published private(set) var dtcBusy = false
+    @Published private(set) var dtcMsg = ""
+    @Published private(set) var dtcTime: Date?
+    private var dtcJob = false
+
     private var buf = ""
     private var waiter: CheckedContinuation<String, Error>?
     private var token = 0
@@ -50,6 +67,12 @@ final class OBDSession: ObservableObject {
         link.onData = { [weak self] s in MainActor.assumeIsolated { self?.feed(s) } }
         link.onReady = { [weak self] in MainActor.assumeIsolated { self?.startLoop() } }
         link.onLost = { [weak self] in MainActor.assumeIsolated { self?.stopLoop(); self?.status = "Adapter getrennt – verbinde neu …" } }
+        tickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                self?.tick()
+            }
+        }
     }
 
     func log(_ s: String) {
@@ -75,6 +98,45 @@ final class OBDSession: ObservableObject {
     var rangeKm: Double? {
         let r = val("range", maxAge: 600) ?? val("range2", maxAge: 600)
         return r.flatMap { (0...1000).contains($0) ? $0 : nil }
+    }
+
+    // MARK: Eco-Tempo (jede Sekunde)
+
+    private func tick() {
+        guard let v = speed else { return }
+        road.tick(v, dt: 1)
+        if let p = power { eco.learn(v: v, pw: p, recent: &recentSpeeds) }
+        saveCount += 1
+        if saveCount % 10 == 0, let d = try? JSONEncoder().encode(eco) { UserDefaults.standard.set(d, forKey: "id7eco") }
+    }
+
+    func cycleRoad() { road.cycle() }
+    var ecoInfo: (vopt: Int, eff: Int?) { eco.info(road: road.current, speed: speed) }
+
+    // MARK: Fehlerspeicher
+
+    /// Nur im Stand und nur lesend (19 02 FF je Steuergerät)
+    func startDtcScan() {
+        guard link.state == .ready else { dtcMsg = "Erst mit dem Adapter verbinden."; return }
+        if let s = speed, s > 5 { dtcMsg = "Nur im Stand möglich."; return }
+        guard !dtcBusy else { return }
+        dtcJob = true; dtcBusy = true; dtcMsg = "Starte …"
+    }
+
+    private func dtcScan() async throws {
+        var list: [DTCEcuResult] = []
+        defer { dtcBusy = false }
+        for e in dtcEcus {
+            if Task.isCancelled { return }
+            dtcMsg = "Frage \(e.name) …"
+            do {
+                for c in e.init_ { _ = try await send(c, timeout: 3) }
+                let raw = try await send("1902FF", timeout: 5)
+                list.append(DTCDecode.parse(raw, ecu: e))
+            } catch OBDError.disconnected { throw OBDError.disconnected }
+            catch { list.append(DTCEcuResult(addr: e.addr, name: e.name, state: .none, items: [])) }
+        }
+        dtcResults = list; dtcTime = Date(); dtcMsg = "Fertig."
     }
 
     // MARK: ELM327
@@ -160,6 +222,7 @@ final class OBDSession: ObservableObject {
             while !Task.isCancelled {
                 cycle += 1
                 var got = 0
+                if dtcJob { dtcJob = false; try await dtcScan(); group = ""; skip = [:] }
                 for p in Self.pids {
                     if Task.isCancelled { return }
                     if cycle > 1 && cycle % p.every != 0 { continue }

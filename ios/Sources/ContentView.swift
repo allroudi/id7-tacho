@@ -8,6 +8,7 @@ struct ContentView: View {
         TabView(selection: $tab) {
             DashboardView().tabItem { Label("Anzeige", systemImage: "gauge.with.dots.needle.67percent") }.tag(0)
             CellsView().tabItem { Label("Zellen", systemImage: "square.grid.3x3") }.tag(1)
+            DTCView().tabItem { Label("Fehler", systemImage: "exclamationmark.triangle") }.tag(3)
             ConnectionView().tabItem { Label("Adapter", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
         }
         .onChange(of: tab) { _, t in obd.cellsVisible = (t == 1) }
@@ -56,6 +57,8 @@ struct DashboardView: View {
                         ProgressView(value: (obd.soc ?? 0) / 100).tint(socColor)
                     }
                 }
+                EcoTile()
+                    .frame(height: 110)
                 HStack(spacing: 10) {
                     Tile(title: "Reichweite", value: f(obd.rangeKm), unit: "km")
                     Tile(title: "Akku-Temp.", value: f(obd.batTemp, 1), unit: "°C")
@@ -70,6 +73,124 @@ struct DashboardView: View {
     private var socColor: Color {
         guard let s = obd.soc else { return .white }
         return s < 15 ? .red : s < 30 ? .orange : .green
+    }
+}
+
+// MARK: Eco-Tempo
+
+struct EcoTile: View {
+    @EnvironmentObject var obd: OBDSession
+
+    private func effColor(_ e: Double) -> Color { e >= 92 ? .green : e >= 80 ? .yellow : .red }
+
+    var body: some View {
+        let road = obd.road.current
+        let info = obd.ecoInfo
+        let eff = info.eff.map(Double.init)
+        let col = eff.map(effColor) ?? .white
+        VStack(spacing: 4) {
+            Text("Eco · \(road.name)\(obd.road.manual == nil ? "" : " ✎")\(info.eff.map { " · \($0) %" } ?? "")")
+                .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            Text("\(info.vopt)").font(.system(size: 44, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(col)
+            Text("km/h Eco-Tempo").font(.footnote).foregroundStyle(.secondary)
+            EcoBar(model: obd.eco, road: road, speed: obd.speed, vopt: Double(info.vopt))
+                .frame(height: 12)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(col.opacity(eff == nil ? 0 : 0.8), lineWidth: 2))
+        .contentShape(Rectangle())
+        .onTapGesture { obd.cycleRoad() }   // auto → Stadt → Landstraße → Autobahn
+    }
+}
+
+/// Farbbalken 20–150 km/h: grün = nah am Optimum, gelb = mäßig, rot = ungünstig. Dünner Strich = Optimum, dicker = aktuelles Tempo.
+struct EcoBar: View {
+    let model: EcoModel, road: Road, speed: Double?, vopt: Double
+    private let lo = 20.0, hi = 150.0
+
+    var body: some View {
+        let bc = road.range.map { model.cost(Double($0)) }.min() ?? 1
+        let stops: [Gradient.Stop] = (0...24).map { k in
+            let v = lo + (hi - lo) * Double(k) / 24
+            let e = min(100, bc / model.cost(max(v, 20)) * 100)
+            return .init(color: e >= 92 ? .green : e >= 80 ? .yellow : .red, location: Double(k) / 24)
+        }
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 6).fill(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
+                Rectangle().fill(Color.white.opacity(0.7)).frame(width: 2).offset(x: g.size.width * CGFloat((vopt - lo) / (hi - lo)) - 1)
+                if let v = speed {
+                    Rectangle().fill(Color.white).frame(width: 5).offset(x: g.size.width * CGFloat(min(1, max(0, (v - lo) / (hi - lo)))) - 2.5)
+                }
+            }
+        }
+    }
+}
+
+// MARK: Fehlerspeicher
+
+struct DTCView: View {
+    @EnvironmentObject var obd: OBDSession
+
+    private func color(_ lvl: Int) -> Color { lvl >= 2 ? .red : .orange }
+
+    var body: some View {
+        let all = obd.dtcResults.flatMap { $0.faults }
+        let worst = all.map { $0.level }.max() ?? 0
+        NavigationStack {
+            List {
+                Section {
+                    Button(obd.dtcBusy ? "Lese …" : "Fehlerspeicher auslesen") { obd.startDtcScan() }.disabled(obd.dtcBusy)
+                    if !obd.dtcMsg.isEmpty { Text(obd.dtcMsg).font(.footnote).foregroundStyle(.secondary) }
+                    if obd.dtcTime != nil {
+                        HStack {
+                            Circle().fill(all.isEmpty ? Color.green : color(worst)).frame(width: 14, height: 14)
+                            Text(all.isEmpty ? "Keine Fehler gespeichert" : "\(all.count) Fehler, davon \(all.filter { $0.level >= 2 }.count) kritisch").bold()
+                        }
+                    }
+                }
+                ForEach(obd.dtcResults) { e in
+                    Section(e.name + " (0x" + e.addr + ")") {
+                        switch e.state {
+                        case .none: Text("keine Antwort").foregroundStyle(.secondary)
+                        case .notSupported: Text("nicht unterstützt").foregroundStyle(.secondary)
+                        case .ok:
+                            if e.faults.isEmpty { Text("keine Fehler").foregroundStyle(.green) }
+                            ForEach(e.faults) { x in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Circle().fill(color(x.level)).frame(width: 10, height: 10)
+                                        Text(x.code).font(.system(.body, design: .monospaced)).bold()
+                                        Spacer()
+                                        Text(x.state).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    Text(x.info).font(.callout)
+                                    Text(x.rate.text).font(.caption).foregroundStyle(color(x.level))
+                                }
+                            }
+                        }
+                    }
+                }
+                if !obd.dtcResults.isEmpty {
+                    Section {
+                        Button("Liste kopieren") { UIPasteboard.general.string = dtcText() }
+                        Text("Grobe Einstufung, keine Werkstattdiagnose. Zeig die Liste im Zweifel einer Werkstatt. Nur Lesen – es wird nichts gelöscht.").font(.footnote)
+                    }
+                }
+            }
+            .navigationTitle("Fehlerspeicher")
+        }
+    }
+
+    private func dtcText() -> String {
+        var lines = ["ID.7 Fehlerspeicher " + (obd.dtcTime.map { $0.formatted() } ?? "")]
+        for e in obd.dtcResults {
+            lines.append("\(e.name) (0x\(e.addr)): " + (e.state == .ok ? (e.faults.isEmpty ? "keine Fehler" : "") : e.state == .notSupported ? "nicht unterstützt" : "keine Antwort"))
+            for x in e.faults { lines.append("  \(x.code) \(x.hex) \(x.state) Status \(x.status) | \(x.info)") }
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
