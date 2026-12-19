@@ -157,7 +157,20 @@ final class OBDSession: ObservableObject {
 
     // MARK: Eco-Tempo (jede Sekunde)
 
+    private let live = LiveActivityManager()
+    private func pushLive() {
+        let st = ecoState
+        var hint = 0, delta = 0
+        switch st.hint { case .idle: hint = 0; case .ok: hint = 1; case .slower(let n): hint = 2; delta = -n; case .faster(let n): hint = 3; delta = n }
+        let cs = TachoAttributes.ContentState(
+            speed: speed.map { Int($0.rounded()) }, power: power.map { ($0 * 10).rounded() / 10 },
+            soc: soc.map { Int($0.rounded()) }, rangeKm: rangeKm.map { Int($0.rounded()) },
+            hint: hint, delta: delta, eff: st.eff, ecoSpeed: st.vopt, connected: link.state == .ready)
+        live.update(cs, appActive: UIApplication.shared.applicationState == .active)
+    }
+
     private func tick() {
+        pushLive()
         locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
         locator.housekeeping()
         if road.gps != locator.stableRoad { road.gps = locator.stableRoad }
