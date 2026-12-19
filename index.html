@@ -308,7 +308,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v52</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v53</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -351,7 +351,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v52</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v53</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -533,9 +533,16 @@ function ecoModel(){
   return { a, c, P: eco.paux != null ? Math.max(0, eco.paux) : ECO_PRIOR.pa };
 }
 const ecoC = (m, v) => 100 * (m.a*v + m.c*v*v*v + m.P) / v;
+/* Straßentyp: automatisch aus dem Tempoverlauf (gleitender Mittelwert ~1 min + höchstes Tempo der letzten ~1,5 min), antippen der Eco-Kachel schaltet manuell um */
+const ROAD = { stadt:{n:"Stadt", r:[30,50]}, land:{n:"Landstraße", r:[60,100]}, bahn:{n:"Autobahn", r:[100,150]} };
+let roadMode = "auto", roadEma = 0, roadVmax = 0;
+try{ const m0 = localStorage.getItem("id7road"); if (m0 === "stadt" || m0 === "land" || m0 === "bahn") roadMode = m0; }catch(e){}
+function roadAuto(){ return roadEma >= 95 || (roadEma >= 80 && roadVmax >= 115) ? "bahn" : roadEma >= 60 ? "land" : "stadt"; }
+const roadCur = () => roadMode === "auto" ? roadAuto() : roadMode;
+function roadTick(v, dt){ if (v > 0.5){ roadEma += (v - roadEma) * Math.min(1, dt/60); roadVmax = v >= roadVmax ? v : roadVmax + (v - roadVmax) * Math.min(1, dt/90); } }
 function ecoInfo(v){
-  const m = ecoModel(); let best = ECO_MIN, bc = Infinity;
-  for (let x = ECO_MIN; x <= ECO_MAX; x++){ const c = ecoC(m, x); if (c < bc){ bc = c; best = x; } }
+  const m = ecoModel(), rr = ROAD[roadCur()].r; let best = rr[0], bc = Infinity;
+  for (let x = rr[0]; x <= rr[1]; x++){ const c = ecoC(m, x); if (c < bc){ bc = c; best = x; } }
   const eff = v != null && v >= 20 ? Math.min(100, Math.round(bc / ecoC(m, v) * 100)) : null;
   return { vopt:best, eff, learned: eco.pn >= 60 && eco.n >= 300 };
 }
@@ -551,6 +558,7 @@ setInterval(() => {
     trip.lastMove = t;
     trip.sec += dt; trip.vmax = Math.max(trip.vmax, v);
   }
+  roadTick(v, dt);
   trip.dist += v*dt/3600;
   if (pw != null) trip.kwh += pw*dt/3600;
   if (pw != null && demoTimer == null) ecoLearn(v, pw);
@@ -832,6 +840,7 @@ const TILES = [
 $("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"||k==="temp"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
 
 { const eb = document.createElement("div"); eb.className = "ebar"; eb.id = "ecoBar"; eb.innerHTML = "<b id=\"ecoOpt\"></b><i id=\"ecoMark\"></i>"; $("tile_eco").appendChild(eb); }
+$("tile_eco").onclick = () => { roadMode = { auto:"stadt", stadt:"land", land:"bahn", bahn:"auto" }[roadMode]; try{ localStorage.setItem("id7road", roadMode === "auto" ? "" : roadMode); }catch(e){} flashStatus("Eco-Tempo: " + (roadMode === "auto" ? "Straßentyp automatisch" : ROAD[roadMode].n + " (manuell)")); };
 const setT = (id, txt) => { const e = $(id); if (e.textContent !== txt) e.textContent = txt; };
 const setS = (e, prop, val) => { if (e.style.getPropertyValue(prop) !== val) e.style.setProperty(prop, val); };
 const setC = (e, cls, on) => { if (e.classList.contains(cls) !== on) e.classList.toggle(cls, on); };
@@ -956,13 +965,13 @@ function renderDigital(){
   setT("t_temp", ti ? ti.text : "–");
   setT("t_eco", ei ? String(ei.vopt) : "–");
   if (!$ecoLb) $ecoLb = document.querySelector("#tile_eco .lb");
-  setT2($ecoLb, "Eco-Tempo" + (ei && ei.eff != null ? " · " + ei.eff + " %" : ""));
+  setT2($ecoLb, "Eco · " + ROAD[roadCur()].n + (roadMode === "auto" ? "" : " ✎") + (ei && ei.eff != null ? " · " + ei.eff + " %" : ""));
   setC($("tile_eco"), "old", ei != null && !ei.learned);
   // Farbbereich: wie nah das aktuelle Tempo am sparsamsten liegt (Effizienz): grün ≥ 92 %, gelb ≥ 80 %, sonst rot
   const eg = ei && ei.eff != null ? (ei.eff >= 92 ? "eg" : ei.eff >= 80 ? "em" : "eb") : "";
   { // Balken: Farbbereiche nach Effizienz über den Tempo-Bereich, Marke = aktuelles Tempo, Strich = sparsamstes Tempo
-    const mdl = ecoModel(), cs = [], lo = ECO_MIN - 10, hi = ECO_MAX;
-    let bc = Infinity; for (let x = ECO_MIN; x <= ECO_MAX; x++) bc = Math.min(bc, ecoC(mdl, x));
+    const mdl = ecoModel(), cs = [], lo = 20, hi = ECO_MAX;
+    const rr = ROAD[roadCur()].r; let bc = Infinity; for (let x = rr[0]; x <= rr[1]; x++) bc = Math.min(bc, ecoC(mdl, x));
     for (let k = 0; k <= 24; k++){ const v = lo + (hi - lo) * k / 24, e = Math.min(100, bc / ecoC(mdl, Math.max(v, 20)) * 100); cs.push((e >= 92 ? "var(--ok)" : e >= 80 ? "var(--mid)" : "var(--bad)") + " " + (k / 24 * 100).toFixed(1) + "%"); }
     setS($("ecoBar"), "background", "linear-gradient(90deg," + cs.join(",") + ")");
     const pos = v => (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * 100 + "%";
