@@ -65,7 +65,7 @@
   #dSpeedC .big{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;font-size:clamp(90px,min(15vw,48vh),210px);white-space:nowrap}
   #dMid{grid-area:mid;display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
   #dPowC{flex:1;justify-content:space-between}
-  #dAkkuC{flex:1.35;justify-content:space-between}
+  #dAkkuC{flex:1.15;justify-content:space-between}
   #dPowW{font-size:clamp(38px,min(9vw,14vh),92px);white-space:nowrap}
   .pbar{position:relative;height:12px;border-radius:99px;background:var(--track);box-shadow:inset 2px 2px 5px var(--sh-d),inset -2px -2px 5px var(--sh-l);overflow:hidden}
   .pbar i{position:absolute;top:3px;bottom:3px;border-radius:99px;background-color:var(--ink);opacity:.85}
@@ -88,12 +88,15 @@
   .st .num{font-size:clamp(30px,13vh,68px);white-space:nowrap}
   #tile_eco.eg .num{color:var(--ok)} #tile_eco.em .num{color:var(--mid)} #tile_eco.eb .num{color:var(--bad)}
   #tile_eco.eg{box-shadow:inset 0 0 0 2px var(--ok)} #tile_eco.em{box-shadow:inset 0 0 0 2px var(--mid)} #tile_eco.eb{box-shadow:inset 0 0 0 2px var(--bad)}
+  .ebar{position:relative;height:14px;border-radius:99px;margin-top:6px;box-shadow:inset 1px 1px 3px var(--sh-d)}
+  .ebar i{position:absolute;top:-4px;bottom:-4px;width:4px;margin-left:-2px;border-radius:2px;background:var(--ink);box-shadow:0 0 0 2px var(--track)}
+  .ebar b{position:absolute;top:-3px;width:3px;height:20px;margin-left:-1.5px;border-radius:2px;background:var(--ink);opacity:.35}
   .st .num small{font-size:.4em;font-weight:600;color:var(--dim);margin-left:.25em;letter-spacing:.02em}
 
   @media (max-aspect-ratio:1/1){
-    #digi{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(auto,1fr);align-content:start;gap:10px;padding:0 16px 12px;
+    #digi{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(150px,1.7fr) minmax(185px,1fr) minmax(300px,2fr);align-content:stretch;gap:10px;padding:0 16px 12px;
       grid-template-areas:"hero" "speed" "mid" "tiles"}
-    #dMid,#dSpeedC,#dTiles{min-height:auto}
+    #dMid,#dSpeedC,#dTiles{min-height:0}
     #digi{overflow-y:auto;-webkit-overflow-scrolling:touch}
     #status{font-size:12px}
     #hero{font-size:15px;min-height:24px}
@@ -108,8 +111,9 @@
     #dFoot{white-space:normal;font-size:12px;line-height:1.25;margin-top:4px}
     .akhead>div:last-child .lb{text-align:left!important}
     #dRangeW{text-align:left}
-    .batt{height:30px;margin-top:10px}
-    #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(2,minmax(84px,1fr));gap:10px}
+    .batt{height:24px;margin-top:6px}
+    #dAkkuC,#dPowC{padding:8px 12px}
+    #dTiles{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr));gap:10px}
     .st .num{font-size:clamp(32px,10vw,46px)}
   }
 
@@ -304,7 +308,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v51</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v52</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -347,7 +351,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v51</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v52</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -827,6 +831,7 @@ const TILES = [
 ];
 $("dTiles").innerHTML = TILES.map(([k,l,u]) => `<div class="st" id="tile_${k}"${k==="cost"||k==="c100"||k==="temp"?" hidden":""}><div class="lb">${l}</div><div class="num"><span id="t_${k}">–</span>${u ? "<small>"+u+"</small>" : ""}</div></div>`).join("");
 
+{ const eb = document.createElement("div"); eb.className = "ebar"; eb.id = "ecoBar"; eb.innerHTML = "<b id=\"ecoOpt\"></b><i id=\"ecoMark\"></i>"; $("tile_eco").appendChild(eb); }
 const setT = (id, txt) => { const e = $(id); if (e.textContent !== txt) e.textContent = txt; };
 const setS = (e, prop, val) => { if (e.style.getPropertyValue(prop) !== val) e.style.setProperty(prop, val); };
 const setC = (e, cls, on) => { if (e.classList.contains(cls) !== on) e.classList.toggle(cls, on); };
@@ -955,6 +960,15 @@ function renderDigital(){
   setC($("tile_eco"), "old", ei != null && !ei.learned);
   // Farbbereich: wie nah das aktuelle Tempo am sparsamsten liegt (Effizienz): grün ≥ 92 %, gelb ≥ 80 %, sonst rot
   const eg = ei && ei.eff != null ? (ei.eff >= 92 ? "eg" : ei.eff >= 80 ? "em" : "eb") : "";
+  { // Balken: Farbbereiche nach Effizienz über den Tempo-Bereich, Marke = aktuelles Tempo, Strich = sparsamstes Tempo
+    const mdl = ecoModel(), cs = [], lo = ECO_MIN - 10, hi = ECO_MAX;
+    let bc = Infinity; for (let x = ECO_MIN; x <= ECO_MAX; x++) bc = Math.min(bc, ecoC(mdl, x));
+    for (let k = 0; k <= 24; k++){ const v = lo + (hi - lo) * k / 24, e = Math.min(100, bc / ecoC(mdl, Math.max(v, 20)) * 100); cs.push((e >= 92 ? "var(--ok)" : e >= 80 ? "var(--mid)" : "var(--bad)") + " " + (k / 24 * 100).toFixed(1) + "%"); }
+    setS($("ecoBar"), "background", "linear-gradient(90deg," + cs.join(",") + ")");
+    const pos = v => (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * 100 + "%";
+    setS($("ecoOpt"), "left", ei ? pos(ei.vopt) : "0%"); $("ecoOpt").hidden = !ei;
+    setS($("ecoMark"), "left", sp != null ? pos(sp) : "0%"); $("ecoMark").hidden = sp == null;
+  }
   setC($("tile_eco"), "eg", eg === "eg"); setC($("tile_eco"), "em", eg === "em"); setC($("tile_eco"), "eb", eg === "eb");
   const mx = metrics.chgPow != null && metrics.chgPow >= 0 && metrics.chgPow <= 400 ? Math.round(metrics.chgPow) : null;
   if (!$chgLb) $chgLb = document.querySelector("#tile_chg .lb");
