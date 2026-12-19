@@ -94,6 +94,13 @@ final class OBDSession: ObservableObject {
     var voltage: Double? { val("voltage", maxAge: 8) }
     var soc: Double? { val("soc", maxAge: 60) }
     var batTemp: Double? { val("batTemp", maxAge: 120).flatMap { (-40...80).contains($0) ? $0 : nil } }
+    /// Geschätzte Schnellladefähigkeit in kW (≈): aus Akku-Temperatur und Ladestand, nur an wenigen Punkten (ca. 5–9 °C, 42–48 %) kalibriert.
+    /// Der echte Wert der Infotainment-Anzeige ist per OBD nicht lesbar. Nur wenn die Temperatur frisch ist und nicht gerade geladen wird.
+    var fastChargeEstimate: Int? {
+        guard let t = batTemp, !charging else { return nil }
+        let k = 57 + 2.8 * (t - 5) - (soc.map { 1.6 * ($0 - 44) } ?? 0)
+        return Int(max(15, min(130, k)).rounded())
+    }
     /// Leistung in kW (positiv = Entladen/Fahren, negativ = Rekuperation/Laden)
     var power: Double? { if let v = voltage, let i = current { return v * i / 1000 } else { return nil } }
     var charging: Bool { if let s = speed, let p = power { return s < 1 && p <= -1.5 } else { return false } }

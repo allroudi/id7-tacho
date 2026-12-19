@@ -61,6 +61,7 @@ struct DashboardView: View {
                     .frame(height: 110)
                 HStack(spacing: 10) {
                     Tile(title: "Reichweite", value: f(obd.rangeKm), unit: "km")
+                    if let fq = obd.fastChargeEstimate { Tile(title: "Laden max. ≈", value: String(fq), unit: "kW") }
                     Tile(title: "Akku-Temp.", value: f(obd.batTemp, 1), unit: "°C")
                     Tile(title: "Spannung", value: f(obd.voltage), unit: "V")
                 }
