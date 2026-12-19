@@ -34,11 +34,11 @@ final class OBDSession: ObservableObject {
         PID(key: "batTemp", group: "bms", cmd: "222A0B", every: 8, optional: false) { b in b.count >= 1 ? Double(b[0]) / 2 - 40 : nil },
         PID(key: "range", group: "e710", cmd: "222AB6", every: 60, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) : nil },
         PID(key: "range2", group: "e710", cmd: "222AB5", every: 60, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) : nil },
-        PID(key: "energy", group: "e710", cmd: "222AB8", every: 60, optional: true) { b in b.count >= 4 ? Double(Int(b[2]) * 256 + Int(b[3])) * 0.025 : nil }
+        PID(key: "energy", group: "e710", cmd: "222AB8", every: 60, optional: true) { b in b.count >= 4 ? Double(Int(b[2]) * 256 + Int(b[3])) * 0.025 : nil },
         // ---- Seite „Temperaturen“ (OBDb ID.4, am ID.7 teils unbestätigt) ----
         // Akku-Kühlmittel: Austritt = Bytes A,B; Eintritt = Bytes C,D (vorzeichenbehaftet, ÷64 °C)
         PID(key: "bOut", group: "bms", cmd: "22189D", every: 6, optional: true, page: "temp",
-            also: [(key: "bIn", decode: { b in b.count >= 4 ? i16(b[2], b[3]) / 64 : nil })]) { b in b.count >= 2 ? i16(b[0], b[1]) / 64 : nil },
+            also: [(key: "bIn", decode: { b in b.count >= 4 ? OBDSession.i16(b[2], b[3]) / 64 : nil })]) { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) / 64 : nil },
         // Antriebssteuergerät: 32-Bit-Gleitkommazahl (°C)
         PID(key: "mot", group: "drive", cmd: "224672", every: 8, optional: true, page: "temp") { b in
             b.count >= 4 ? Double(Float(bitPattern: UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3]))) : nil },
@@ -46,8 +46,8 @@ final class OBDSession: ObservableObject {
         PID(key: "acPow", group: "hvac", cmd: "220800", every: 6, optional: true, page: "temp") { b in
             b.count >= 7 && !(b[5] == 255 && b[6] == 255) ? Double(Int(b[5]) * 256 + Int(b[6])) / 1000 : nil },
         PID(key: "acRpm", group: "hvac", cmd: "222603", every: 6, optional: true, page: "temp") { b in b.count >= 1 ? Double(b[0]) * 100 : nil },
-        PID(key: "evap", group: "hvac", cmd: "222612", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? i16(b[0], b[1]) / 10 : nil },
-        PID(key: "cabin", group: "hvac", cmd: "222613", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? i16(b[0], b[1]) / 10 : nil },
+        PID(key: "evap", group: "hvac", cmd: "222612", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) / 10 : nil },
+        PID(key: "cabin", group: "hvac", cmd: "222613", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) / 10 : nil },
         PID(key: "outT", group: "hvac", cmd: "22260A", every: 8, optional: true, page: "temp") { b in b.count >= 1 ? Double(b[0]) * 0.5 - 50 : nil }
     ]
 
