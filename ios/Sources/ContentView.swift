@@ -1,8 +1,22 @@
 import SwiftUI
 
+/// Nachtmodus: „Auto“ folgt der vom System automatisch geregelten Displayhelligkeit (dunkle Umgebung → gedämpfte Darstellung).
+final class NightMode: ObservableObject {
+    @Published var autoNight = false
+    private var obs: NSObjectProtocol?
+    init() {
+        refresh()
+        obs = NotificationCenter.default.addObserver(forName: UIScreen.brightnessDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() }
+    }
+    func refresh() { autoNight = UIScreen.main.brightness < 0.35 }
+}
+
 struct ContentView: View {
     @EnvironmentObject var obd: OBDSession
+    @StateObject private var night = NightMode()
+    @AppStorage("id7night") private var nightSetting = 0      // 0 Auto, 1 Aus, 2 An
     @State private var tab = 0
+    private var dim: Bool { nightSetting == 2 || (nightSetting == 0 && night.autoNight) }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -13,6 +27,9 @@ struct ContentView: View {
             ConnectionView().tabItem { Label("Adapter", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
         }
         .onChange(of: tab) { _, t in obd.cellsVisible = (t == 1); obd.tempVisible = (t == 4) }
+        .opacity(dim ? 0.68 : 1)
+        .background(Color.black.ignoresSafeArea())
+        .animation(.easeInOut(duration: 0.4), value: dim)
     }
 }
 
@@ -366,6 +383,7 @@ struct EcoCard: View {
 struct DashboardView: View {
     @EnvironmentObject var obd: OBDSession
     @Binding var tab: Int
+    @AppStorage("id7focus") private var focus = false
     @Environment(\.verticalSizeClass) private var vsc
     private var landscape: Bool { vsc == .compact }
 
@@ -382,6 +400,7 @@ struct DashboardView: View {
     /// Im Querformat blendet die App die untere Leiste aus; die Seiten wechselt man über das Menü oben links.
     private var menu: some View {
         Menu {
+            Button(focus ? "Alle Kacheln" : "Fokus-Modus") { focus.toggle() }
             Button("Zellen") { tab = 1 }
             Button("Temperaturen") { tab = 4 }
             Button("Fehler") { tab = 3 }
@@ -413,13 +432,40 @@ struct DashboardView: View {
         .padding(.horizontal, 16).padding(.top, 4)
     }
 
+    private func focusLayout(_ s: CGSize) -> some View {
+        HStack(spacing: 10) {
+            SpeedView(speed: obd.speed).frame(width: s.width * 0.56)
+            VStack(spacing: 10) {
+                EcoCard(compact: s.height < 400).frame(height: s.height * 0.58)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) { CardLabel(VW.soc); BigValue(text: fmt(obd.soc) + " %", color: .green, size: 44) }.frame(maxWidth: .infinity)
+                    VStack(spacing: 0) { CardLabel(VW.range); BigValue(text: fmt(obd.rangeKm) + " km", size: 44) }.frame(maxWidth: .infinity)
+                }
+                .frame(maxHeight: .infinity).card()
+            }
+        }
+        .padding(8)
+        .overlay(alignment: .topLeading) {
+            HStack(spacing: 8) {
+                menu
+                Circle().fill(statusDot).frame(width: 8, height: 8)
+            }
+            .padding(.leading, 14).padding(.top, 10)
+        }
+    }
+
     private func landscapeLayout(_ s: CGSize) -> some View {
+        if focus { return AnyView(focusLayout(s)) }
+        return AnyView(normalLandscape(s))
+    }
+
+    private func normalLandscape(_ s: CGSize) -> some View {
         HStack(spacing: 10) {
             VStack(spacing: 10) {
                 SpeedView(speed: obd.speed).frame(maxHeight: .infinity)
                 PowerCard().frame(height: s.height * 0.40)
             }
-            .frame(width: s.width * 0.44)
+            .frame(width: s.width * 0.50)
             VStack(spacing: 10) {
                 EcoCard(compact: s.height < 400).frame(height: s.height * 0.52)
                 AkkuCard(compact: true).frame(maxHeight: .infinity)
@@ -432,7 +478,7 @@ struct DashboardView: View {
                 Circle().fill(statusDot).frame(width: 8, height: 8)
                 Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
             }
-            .frame(maxWidth: s.width * 0.44 - 10, alignment: .leading)
+            .frame(maxWidth: s.width * 0.50 - 10, alignment: .leading)
             .padding(.leading, 14).padding(.top, 10)
         }
     }
@@ -550,6 +596,8 @@ struct ConnectionView: View {
         @ObservedObject var link: BLELink
         @ObservedObject var loc: RoadLocator
         @EnvironmentObject var obd: OBDSession
+        @AppStorage("id7night") private var nightSetting = 0
+        @AppStorage("id7focus") private var focusSetting = false
         var body: some View {
             NavigationStack {
                 List {
@@ -565,6 +613,11 @@ struct ConnectionView: View {
                                 Button(p.name ?? p.identifier.uuidString) { link.connect(p) }
                             }
                         }
+                    }
+                    Section("Darstellung") {
+                        Picker("Nachtmodus", selection: $nightSetting) { Text("Auto").tag(0); Text("Aus").tag(1); Text("An").tag(2) }.pickerStyle(.segmented)
+                        Toggle("Fokus-Modus (nur Tempo, Eco, Ladestand)", isOn: $focusSetting)
+                        Text("Auto dämpft die Anzeige, wenn die automatische Displayhelligkeit des iPhones niedrig ist (dunkle Umgebung). Der Fokus-Modus wirkt im Querformat; im Menü oben links umschaltbar.").font(.footnote)
                     }
                     Section("Straßentyp") {
                         Toggle("Straßentyp per GPS (online, OpenStreetMap)", isOn: $loc.enabled)
