@@ -25,6 +25,9 @@ struct ID7TachoApp: App {
                         sc.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
                     }
                     #endif
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-demo") { return }   // kein Berechtigungsdialog in Demo/Screenshots
+                    #endif
                     if !OBDSession.warnLevels().isEmpty { OBDSession.requestNotificationPermission() } }   // Display bleibt an (Halterung an der Scheibe)
         }
     }
