@@ -198,11 +198,21 @@ struct AkkuCard: View {
             }
             .frame(height: 8)
             Spacer(minLength: 0)
-            ViewThatFits(in: .horizontal) {
-                Text(longLine).lineLimit(1)
-                Text(shortLine).lineLimit(1)
+            VStack(spacing: 3) {
+                ViewThatFits(in: .horizontal) {
+                    Text(base).lineLimit(1)
+                    Text(shortLine).lineLimit(1)
+                }
+                .font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(Color.white.opacity(0.85))
+                if !obd.charging {
+                    let fc = obd.fastChargeEstimate.map(String.init) ?? "–"
+                    ViewThatFits(in: .horizontal) {
+                        Text("\(VW.maxCharge) \(fc) kW").lineLimit(1)
+                        Text("Laden ≈ \(fc) kW").lineLimit(1)
+                    }
+                    .font(.callout.weight(.bold).monospacedDigit()).foregroundStyle(Color.cyan)
+                }
             }
-            .font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(Color.white.opacity(0.85))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .card()
@@ -213,11 +223,6 @@ struct AkkuCard: View {
         return v < 15 ? "exclamationmark.triangle.fill" : v < 40 ? "battery.25" : v < 75 ? "battery.50" : "battery.100"
     }
     private var base: String { fmt(obd.energyKWh, 1) + " kWh · " + fmt(obd.batTemp, 1) + " °C" }
-    private var longLine: String {
-        var s = base
-        if !obd.charging, let fc = obd.fastChargeEstimate { s += " · " + VW.maxCharge + " " + String(fc) + " kW" }
-        return s
-    }
     private var shortLine: String { fmt(obd.energyKWh, 1) + " kWh · " + fmt(obd.batTemp, 0) + "°" }
 }
 
