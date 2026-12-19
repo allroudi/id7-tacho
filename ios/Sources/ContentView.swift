@@ -206,19 +206,20 @@ struct AkkuCard: View {
             }
             .frame(height: 8)
             Spacer(minLength: 0)
-            VStack(spacing: 3) {
-                ViewThatFits(in: .horizontal) {
-                    Text(base).lineLimit(1)
-                    Text(shortLine).lineLimit(1)
-                }
-                .font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(Color.white.opacity(0.85))
-                if !obd.charging {
-                    let fc = obd.fastChargeEstimate.map(String.init) ?? "–"
+            if compact {
+                VStack(spacing: 3) {
                     ViewThatFits(in: .horizontal) {
-                        Text("\(VW.maxCharge) \(fc) kW").lineLimit(1)
-                        Text("Laden ≈ \(fc) kW").lineLimit(1)
+                        Text(base).lineLimit(1)
+                        Text(shortLine).lineLimit(1)
                     }
-                    .font(.callout.weight(.bold).monospacedDigit()).foregroundStyle(Color.cyan)
+                    .font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(Color.white.opacity(0.85))
+                    if !obd.charging { fastLine }
+                }
+            } else {
+                VStack(spacing: 8) {
+                    row(VW.energy, fmt(obd.energyKWh, 1) + " kWh")
+                    row(VW.temp, fmt(obd.batTemp, 1) + " °C")
+                    if !obd.charging { row(VW.maxCharge, (obd.fastChargeEstimate.map(String.init) ?? "–") + " kW", Color.cyan) }
                 }
             }
         }
@@ -226,6 +227,21 @@ struct AkkuCard: View {
         .card()
     }
 
+    private var fastLine: some View {
+        let fc = obd.fastChargeEstimate.map(String.init) ?? "–"
+        return ViewThatFits(in: .horizontal) {
+            Text("\(VW.maxCharge) \(fc) kW").lineLimit(1)
+            Text("Laden ≈ \(fc) kW").lineLimit(1)
+        }
+        .font(.callout.weight(.bold).monospacedDigit()).foregroundStyle(Color.cyan)
+    }
+    private func row(_ label: String, _ value: String, _ c: Color = .white) -> some View {
+        HStack(spacing: 6) {
+            Text(label).font(.footnote).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1).minimumScaleFactor(0.7)
+            Spacer(minLength: 4)
+            Text(value).font(.callout.weight(.bold).monospacedDigit()).foregroundStyle(c).lineLimit(1).minimumScaleFactor(0.7)
+        }
+    }
     private var socIcon: String {
         guard let v = obd.soc else { return "battery.0" }
         return v < 15 ? "exclamationmark.triangle.fill" : v < 40 ? "battery.25" : v < 75 ? "battery.50" : "battery.100"
@@ -403,7 +419,7 @@ struct EcoCard: View {
                     Text("kWh/100 km" + extra).font(.caption2).foregroundStyle(Color.white.opacity(0.55))
                 }
             }
-            Text("\(nowS) · Ø \(avgS) · Eco \(fmt(st.costOpt, 1))").font(.callout.weight(.semibold).monospacedDigit()).lineLimit(1)
+            Text("Jetzt \(nowS) · Ø \(avgS) · Eco \(fmt(st.costOpt, 1))").font(.callout.weight(.semibold).monospacedDigit()).lineLimit(1)
         }
         .foregroundStyle(Color.white.opacity(0.9))
         .contentShape(Rectangle())
