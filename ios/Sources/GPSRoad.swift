@@ -22,7 +22,7 @@ enum OSMRoad {
         let ms = speedValue(tags["maxspeed"])
         func bySpeed() -> Road? {
             if let v = ms { return v <= 50 ? .stadt : v >= 60 ? .land : nil }
-            let t = (tags["maxspeed:type"] ?? tags["source:maxspeed"] ?? tags["zone:traffic"] ?? "").lowercased()
+            let t = (tags["maxspeed:type"] ?? tags["source:maxspeed"] ?? tags["zone:traffic"] ?? tags["maxspeed"] ?? "").lowercased()
             if t.hasSuffix(":urban") { return .stadt }
             if t.hasSuffix(":rural") { return .land }
             return nil
@@ -72,8 +72,8 @@ enum OSMRoad {
                     if diff > 35 { continue }
                 }
                 let cand = (d: r.d, road: w.road)
-                if best == nil || cand.d < best!.d { if best != nil { second = best }; best = cand }
-                else if second == nil || cand.d < second!.d { second = cand }
+                if best == nil || cand.d < best!.d { if let b = best, b.road != cand.road { second = b }; best = cand }
+                else if cand.road != best!.road && (second == nil || cand.d < second!.d) { second = cand }
             }
         }
         guard let b = best, let road = b.road else { return nil }
@@ -193,10 +193,11 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func handle(_ l: CLLocation) {
         guard enabled, active, l.horizontalAccuracy >= 0, l.horizontalAccuracy <= 50, abs(l.timestamp.timeIntervalSinceNow) < 5 else { return }
         if l.speedAccuracy >= 0 && l.speedAccuracy <= 2 && l.speed >= 0 { gpsSpeedKmh = l.speed * 3.6; lastSpeedFix = Date() }
-        guard l.speed >= 15 / 3.6 else { return }                      // nur bei Fahrt ab 15 km/h
+        guard l.speed >= 15 / 3.6 else { lastMatch = Date(); return }  // nur bei Fahrt ab 15 km/h; im Stau/an der Ampel Ergebnis halten
         let lat = l.coordinate.latitude, lon = l.coordinate.longitude
         let tx = Int(floor(lon / dLon)), ty = Int(floor(lat / dLat))
         ensureTile(tx, ty)
+        for k in tiles.keys where { let p = k.split(separator: "_").compactMap { Int($0) }; return p.count == 2 && (abs(p[0] - ty) > 2 || abs(p[1] - tx) > 2) }() { tiles[k] = nil }   // weit entfernte Kacheln aus dem Speicher
         // Nachbarkachel vorladen, wenn der Rand näher als 150 m liegt (in Fahrtrichtung)
         let fx = lon / dLon - Double(tx), fy = lat / dLat - Double(ty)
         let mx = 150 / (111_320 * cos(lat * .pi / 180) * dLon), my = 150 / (110_540 * dLat)
