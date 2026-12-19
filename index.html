@@ -308,7 +308,7 @@
 </main>
 
 <dialog id="dlg">
-  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v53</small></h2>
+  <h2>Verbindung <small style="color:var(--dim);font-weight:400">v54</small></h2>
   <p id="btInfo" style="margin-bottom:6px"></p>
   <p>Wähle die Datenquelle. Der Demo-Modus simuliert eine Fahrt, damit du das Design ausprobieren kannst.</p>
   <p id="err" style="color:var(--bad);font-weight:600;margin-top:8px"></p>
@@ -351,7 +351,7 @@
 </dialog>
 
 <dialog id="cfgDlg">
-  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v53</small></h2>
+  <h2>Einstellungen <small style="color:var(--dim);font-weight:400">v54</small></h2>
   <p>Diese Werte bleiben nur auf diesem Gerät gespeichert und werden nur für Plausibilitätsprüfungen genutzt.</p>
   <div class="cols">
     <div>
@@ -1091,16 +1091,26 @@ const BLE_CANDIDATES = [
   {svc:"e7810a71-73ae-499d-8c15-faa9aef0c3f2", rx:"bef8d6c9-9c21-4c9e-b632-bd58c1009f9f", tx:"bef8d6c9-9c21-4c9e-b632-bd58c1009f9f"},
   {svc:"000018f0-0000-1000-8000-00805f9b34fb", rx:"00002af0-0000-1000-8000-00805f9b34fb", tx:"00002af1-0000-1000-8000-00805f9b34fb"}
 ];
-async function openBle(){
+const savedDev = () => { try{ return JSON.parse(localStorage.getItem("id7dev") || "null"); }catch(e){ return null; } };
+let reconnTries = 0;
+async function openBle(mode){   // mode: "pick" (Auswahl), "last" (letzter Adapter, ein Tipp), "auto" (ohne Tipp)
   if (!navigator.bluetooth) throw new Error("Web Bluetooth fehlt in diesem Browser (Chrome oder Bluefy nutzen).");
+  const sv = savedDev(), opt = BLE_CANDIDATES.map(c => c.svc);
+  let dev = null;
+  if (mode !== "pick" && sv && navigator.bluetooth.getDevices){
+    try{ const ds = await navigator.bluetooth.getDevices(); dev = ds.find(d => d.id === sv.id) || ds.find(d => d.name && d.name === sv.name) || null; log(dev ? "Gespeicherter Adapter gefunden: " + (dev.name || dev.id) : "Gespeicherter Adapter nicht in der Geräteliste"); }catch(e){ log("getDevices: " + e.message); }
+  }
+  if (!dev && mode === "auto") throw new Error("Auto-Verbindung nicht möglich – bitte „Verbinden“ tippen.");
+  if (!dev){
   log("requestDevice …");
-  let dev;
-  try{ dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices: BLE_CANDIDATES.map(c => c.svc)}); }
+  try{ dev = await navigator.bluetooth.requestDevice(mode === "last" && sv && sv.name ? {filters:[{name:sv.name}], optionalServices:opt} : {acceptAllDevices:true, optionalServices:opt}); }
   catch(e){ throw new Error(e && e.message ? e.message : "Auswahl abgebrochen oder von Bluefy ohne Grund abgelehnt (Bluetooth in iOS-Einstellungen für Bluefy erlaubt?)"); }
+  }
   log("Gerät gewählt: " + (dev.name || dev.id));
   setStatus("Verbinde mit " + (dev.name || "Adapter") + " …", "");
   const srv = await Promise.race([dev.gatt.connect(), new Promise((_, rej) => setTimeout(() => rej(new Error("Adapter antwortet nicht. Ist Car Scanner Pro noch verbunden? Zündung an?")), 12000))]);
   log("GATT verbunden");
+  try{ localStorage.setItem("id7dev", JSON.stringify({ id: dev.id, name: dev.name || "" })); }catch(e){}
   try{ const all = await srv.getPrimaryServices(); log("Dienste: " + all.map(x => x.uuid.slice(0,8)).join(", ")); }catch(e){ log("Dienste nicht lesbar: " + e.message); }
   let rxC = null, txC = null;
   for (const c of BLE_CANDIDATES){
@@ -1113,7 +1123,7 @@ async function openBle(){
   await rxC.startNotifications();
   t.write = async s => { const b = new TextEncoder().encode(s); for (let i=0;i<b.length;i+=20){ const part = b.slice(i,i+20); txC.writeValueWithoutResponse ? await txC.writeValueWithoutResponse(part) : await txC.writeValue(part); } };
   t.close = () => dev.gatt.connected && dev.gatt.disconnect();
-  dev.addEventListener("gattserverdisconnected", () => { if (transport === t){ polling = false; setStatus("Adapter getrennt", ""); } });
+  dev.addEventListener("gattserverdisconnected", () => { if (transport === t){ polling = false; setStatus("Adapter getrennt", ""); if (reconnTries < 5){ reconnTries++; setTimeout(() => { if (transport === t || !transport) connect("ble", "auto"); }, 4000); } } });
   return t;
 }
 function openWs(url){
@@ -1290,16 +1300,17 @@ function derive(){
   if (metrics.voltage != null && metrics.chgI != null) metrics.chgPow = metrics.voltage * metrics.chgI / 1000;
 }
 
-async function connect(kind){
+async function connect(kind, mode){
   stopAll();
   try{
     setStatus("Verbinde …", ""); $("err").textContent = "";
-    transport = kind === "ble" ? await openBle() : await openWs($("wsUrl").value.trim());
-    attach(transport);
-    $("dlg").close(); log("Starte Initialisierung");
+    transport = kind === "ble" ? await openBle(mode || "pick") : await openWs($("wsUrl").value.trim());
+    attach(transport); reconnTries = 0;
+    if ($("dlg").open) $("dlg").close(); log("Starte Initialisierung");
     await initAndPoll();
   }catch(e){
-    const m = (e && e.message) || "unbekannter Fehler"; log("✗ " + ((e && e.name) || "") + ": " + m); setStatus(m, ""); $("err").style.color = "var(--bad)"; $("err").textContent = "Fehler: " + m; if (!$("dlg").open) $("dlg").showModal();
+    const m = (e && e.message) || "unbekannter Fehler"; log("✗ " + ((e && e.name) || "") + ": " + m); setStatus(m, "");
+    if (mode === "auto"){ transport = null; return; } $("err").style.color = "var(--bad)"; $("err").textContent = "Fehler: " + m; if (!$("dlg").open) $("dlg").showModal();
   }
 }
 
@@ -1307,6 +1318,7 @@ async function connect(kind){
 $("bConnect").onclick = () => $("dlg").showModal();
 $("bClose").onclick = () => $("dlg").close();
 $("bDemo").onclick = () => { $("dlg").close(); startDemo(); keepAwake(); };
+{ const sv0 = savedDev(); if (sv0 && sv0.name){ const b = document.createElement("button"); b.id = "bLast"; b.className = "primary"; b.textContent = "Mit " + sv0.name + " verbinden"; $("bBle").before(b); b.onclick = () => { $("err").textContent = "Verbinde mit dem letzten Adapter …"; log("Klick: letzter Adapter"); connect("ble", "last"); keepAwake(); }; } }
 $("bBle").onclick = () => { $("err").style.color = "var(--accTxt)"; $("err").textContent = "Klick erkannt – suche Bluetooth-Geräte …"; log("Klick: Bluetooth"); connect("ble"); keepAwake(); };
 function btCheck(){ $("btInfo").textContent = navigator.bluetooth ? "✓ Web Bluetooth ist in diesem Browser verfügbar." : "✗ Web Bluetooth fehlt in diesem Browser. Öffne die Seite in Bluefy (nicht Safari/Chrome auf iOS)."; }
 btCheck(); setTimeout(btCheck, 1500);
@@ -1385,6 +1397,7 @@ $("bPreset").onclick = () => {
 $("bScanStop").onclick = () => { scanStop = true; scanJob = false; };
 async function keepAwake(){ try{ await navigator.wakeLock?.request("screen"); }catch(e){} }
 if (hashRes.demo) startDemo();
+else if (savedDev() && navigator.bluetooth && navigator.bluetooth.getDevices) setTimeout(() => { log("Auto-Verbindung mit gespeichertem Adapter …"); connect("ble", "auto"); keepAwake(); }, 800);
 if (hashRes.applied) flashStatus("Einstellungen übernommen");
 </script>
 </body>
