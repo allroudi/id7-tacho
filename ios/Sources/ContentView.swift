@@ -38,6 +38,10 @@ enum VW {
     static let slower = "Tempo reduzieren"
     static let faster = "Tempo erhöhen"
     static let ideal = "Effizient"
+    static let standstill = "Stillstand"
+    static let ecoFrom = "Eco ab 20 km/h"
+    static let manual = "MANUELL"
+    static let auto = "AUTO"
 }
 
 /// Zahl mit deutschem Dezimalkomma; nil → „–“
@@ -67,8 +71,8 @@ struct BigValue: View {
     var color: Color = .white
     var size: CGFloat = 50
     var body: some View {
-        Text(text).font(.system(size: size, weight: .bold, design: .rounded)).monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(color)
+        Text(text).font(.system(size: text == "–" ? size * 0.55 : size, weight: .bold, design: .rounded)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(text == "–" ? Color.white.opacity(0.3) : color)
     }
 }
 
@@ -87,7 +91,7 @@ struct SpeedView: View {
     let speed: Double?
     var body: some View {
         GeometryReader { g in
-            let fs = min(g.size.height * 0.92, g.size.width / 1.95)
+            let fs = min(g.size.height * 0.92, g.size.width / 1.95) * (speed == nil ? 0.35 : 1)
             ZStack(alignment: .bottomTrailing) {
                 Text(speed.map { String(Int($0)) } ?? "–")
                     .font(.system(size: fs, weight: .heavy, design: .rounded)).monospacedDigit()
@@ -130,11 +134,13 @@ struct PowerCard: View {
         let title = obd.charging ? VW.charging : regen ? VW.regen : VW.power
         let shown = (regen || obd.charging) ? p.map { -$0 } : p
         let digits = (shown.map { abs($0) >= 100 } ?? false) ? 0 : 1
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             CardLabel(title)
             Spacer(minLength: 0)
-            BigValue(text: fmt(shown, digits), color: (regen || obd.charging) ? Color.green : Color.white, size: 52)
-            Text("kW").font(.subheadline).foregroundStyle(Color.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                BigValue(text: fmt(shown, digits), color: (regen || obd.charging) ? Color.green : Color.white, size: 52)
+                Text("kW").font(.subheadline).foregroundStyle(Color.secondary)
+            }
             Spacer(minLength: 0)
             PowerBar(p: p)
         }
@@ -147,14 +153,18 @@ struct PowerCard: View {
 
 struct AkkuCard: View {
     @EnvironmentObject var obd: OBDSession
+    var compact = false
     private var col: Color { guard let s = obd.soc else { return Color.white }; return s < 15 ? Color.red : s < 30 ? Color.orange : Color.green }
 
     var body: some View {
         VStack(spacing: 6) {
-            ViewThatFits(in: .horizontal) { CardLabel(VW.battery); CardLabel(VW.batteryShort) }
+            if !compact { ViewThatFits(in: .horizontal) { CardLabel(VW.battery); CardLabel(VW.batteryShort) } }
             HStack(alignment: .top) {
-                VStack(spacing: 0) { CardLabel(VW.soc); BigValue(text: fmt(obd.soc) + " %", color: col, size: 40) }.frame(maxWidth: .infinity)
-                VStack(spacing: 0) { CardLabel(VW.range); BigValue(text: fmt(obd.rangeKm) + " km", size: 40) }.frame(maxWidth: .infinity)
+                VStack(spacing: 0) {
+                    HStack(spacing: 4) { Image(systemName: socIcon).foregroundStyle(col); CardLabel(VW.soc) }
+                    BigValue(text: fmt(obd.soc) + " %", color: col, size: compact ? 32 : 40)
+                }.frame(maxWidth: .infinity)
+                VStack(spacing: 0) { CardLabel(VW.range); BigValue(text: fmt(obd.rangeKm) + " km", size: compact ? 32 : 40) }.frame(maxWidth: .infinity)
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -174,6 +184,10 @@ struct AkkuCard: View {
         .card()
     }
 
+    private var socIcon: String {
+        guard let v = obd.soc else { return "battery.0" }
+        return v < 15 ? "exclamationmark.triangle.fill" : v < 40 ? "battery.25" : v < 75 ? "battery.50" : "battery.100"
+    }
     private var base: String { fmt(obd.energyKWh, 1) + " kWh · " + fmt(obd.batTemp, 1) + " °C" }
     private var longLine: String {
         var s = base
@@ -237,7 +251,7 @@ struct EcoScale: View {
             }
             .animation(.easeInOut(duration: 0.9), value: speed)
         }
-        .frame(height: 44)
+        .frame(height: 40)
     }
 }
 
@@ -246,9 +260,9 @@ struct HintLabel: View {
     let color: Color
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 38, weight: .bold)).foregroundStyle(color)
+            Image(systemName: symbol).font(.system(size: 32, weight: .bold)).foregroundStyle(color)
             VStack(alignment: .leading, spacing: 0) {
-                BigValue(text: big, color: color, size: 50)
+                BigValue(text: big, color: color, size: 44)
                 Text(word).font(.headline).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.6)
             }
         }
@@ -279,7 +293,7 @@ struct EcoCard: View {
         .animation(.easeInOut(duration: 0.3), value: st.eff.map { $0 >= 92 ? 0 : $0 >= 80 ? 1 : 2 })
     }
 
-    private var badgeText: String { obd.road.manual != nil ? "MANUELL" : obd.road.viaGPS ? "GPS" : "AUTO" }
+    private var badgeText: String { obd.road.manual != nil ? VW.manual : obd.road.viaGPS ? "GPS" : VW.auto }
 
     private func header(_ st: EcoState, _ road: Road) -> some View {
         HStack {
@@ -328,14 +342,14 @@ struct EcoCard: View {
 
     private var idleReason: String {
         if obd.charging { return VW.chargingIdle }
-        if let s = obd.speed, s < 1 { return "Stillstand" }
-        return "Eco ab 20 km/h"
+        if let s = obd.speed, s < 1 { return VW.standstill }
+        return VW.ecoFrom
     }
 
     private func footer(_ st: EcoState) -> some View {
         let now: Double? = obd.consNow.map { max(-99, min(99, $0)) }
         let regen = (now ?? 0) < 0
-        let nowS = now == nil ? "–" : regen ? "Rekuperation" : fmt(now, 1)
+        let nowS = now == nil ? "–" : regen ? VW.regen : fmt(now, 1)
         let extra = obd.ecoExtraKm.map { " · +\($0) km" } ?? ""
         return ViewThatFits(in: .horizontal) {
             Text("\(VW.consumption) \(nowS) · Eco \(fmt(st.costOpt, 1)) kWh/100 km\(extra)").lineLimit(1)
@@ -402,12 +416,12 @@ struct DashboardView: View {
         HStack(spacing: 10) {
             VStack(spacing: 10) {
                 SpeedView(speed: obd.speed).frame(maxHeight: .infinity)
-                PowerCard().frame(height: s.height * 0.34)
+                PowerCard().frame(height: s.height * 0.40)
             }
             .frame(width: s.width * 0.44)
             VStack(spacing: 10) {
-                EcoCard(compact: s.height < 400).frame(height: s.height * 0.56)
-                AkkuCard().frame(maxHeight: .infinity)
+                EcoCard(compact: s.height < 400).frame(height: s.height * 0.52)
+                AkkuCard(compact: true).frame(maxHeight: .infinity)
             }
         }
         .padding(8)
@@ -417,6 +431,7 @@ struct DashboardView: View {
                 Circle().fill(statusDot).frame(width: 8, height: 8)
                 Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
             }
+            .frame(maxWidth: s.width * 0.44 - 10, alignment: .leading)
             .padding(.leading, 14).padding(.top, 10)
         }
     }
@@ -497,11 +512,11 @@ struct CellsView: View {
         let median = vs.isEmpty ? 0 : vs[vs.count / 2]
         VStack(spacing: 8) {
             HStack {
-                Text("min \(vs.first.map { String(format: "%.3f", $0) } ?? "–") V")
+                Text("min \(vs.first.map { fmt($0, 3) } ?? "–") V")
                 Spacer()
-                Text("Δ \(vs.count > 1 ? String(format: "%.0f", ((vs.last ?? 0) - (vs.first ?? 0)) * 1000) : "–") mV")
+                Text("Δ \(vs.count > 1 ? fmt(((vs.last ?? 0) - (vs.first ?? 0)) * 1000, 0) : "–") mV")
                 Spacer()
-                Text("max \(vs.last.map { String(format: "%.3f", $0) } ?? "–") V")
+                Text("max \(vs.last.map { fmt($0, 3) } ?? "–") V")
             }.font(.footnote.monospacedDigit())
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 8), spacing: 4) {
@@ -510,7 +525,7 @@ struct CellsView: View {
                         let dev = v.map { median - $0 } ?? 0     // wie weit unter dem Median
                         VStack(spacing: 0) {
                             Text("\(i + 1)").font(.system(size: 9)).foregroundStyle(.secondary)
-                            Text(v.map { String(format: "%.3f", $0) } ?? "–").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                            Text(v.map { fmt($0, 3) } ?? "–").font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         }
                         .frame(maxWidth: .infinity, minHeight: 36)
                         .background(RoundedRectangle(cornerRadius: 6).fill(v == nil ? Color.white.opacity(0.07) : dev > 0.030 ? Color.red.opacity(0.65) : dev > 0.015 ? Color.orange.opacity(0.6) : Color.green.opacity(0.45)))
@@ -586,7 +601,7 @@ struct TempView: View {
     private func text(_ r: Row) -> String {
         guard let v = obd.val(r.id, maxAge: 120) else { return "–" }
         if r.unit == "°C" && !(-60...200).contains(v) { return "–" }      // unplausibel
-        return String(format: "%.\(r.digits)f", v) + " " + r.unit
+        return fmt(v, r.digits) + " " + r.unit
     }
 
     var body: some View {

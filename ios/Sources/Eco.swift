@@ -132,7 +132,8 @@ extension EcoModel {
             effNow = Int(eff(v).rounded()); costNow = c(v)
             func r5(_ x: Double) -> Int { max(5, Int((x / 5).rounded(.up)) * 5) }
             if v > Double(green.upperBound) + 1 { hint = .slower(r5(v - Double(green.upperBound))) }
-            else if v < Double(green.lowerBound) - 1 { hint = road == .stadt ? .ok : .faster(r5(Double(green.lowerBound) - v)) }   // in der Stadt kein „schneller“
+            else if v < Double(green.lowerBound) - 1 && eff(v) < 92 && road != .stadt { hint = .faster(r5(Double(green.lowerBound) - v)) }   // nur bei schlechter Effizienz, nie in der Stadt / im Stau
+            else if v < Double(green.lowerBound) - 1 { hint = .ok }
             else { hint = .ok }
         }
         return EcoState(vopt: best, eff: effNow, green: green, yellow: yellow, costOpt: bc, costNow: costNow, hint: hint)

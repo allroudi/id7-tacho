@@ -174,7 +174,7 @@ final class OBDSession: ObservableObject {
     /// Reichweitengewinn in km, wenn man ab jetzt mit Eco-Tempo statt mit dem aktuellen Tempo führe
     var ecoExtraKm: Int? {
         let s = ecoState
-        guard let e = energyKWh, let cn = s.costNow, cn > s.costOpt, s.costOpt > 0 else { return nil }
+        guard case .slower = s.hint, let e = energyKWh, let cn = s.costNow, cn > s.costOpt, s.costOpt > 0 else { return nil }
         let d = e * 100 / s.costOpt - e * 100 / cn
         return d >= 3 ? Int(d.rounded()) : nil
     }
