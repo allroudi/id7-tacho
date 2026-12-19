@@ -158,10 +158,10 @@ struct AkkuCard: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if !compact { ViewThatFits(in: .horizontal) { CardLabel(VW.battery); CardLabel(VW.batteryShort) } }
+            if !compact { HStack(spacing: 6) { Image(systemName: socIcon).foregroundStyle(col); ViewThatFits(in: .horizontal) { CardLabel(VW.battery); CardLabel(VW.batteryShort) } } }
             HStack(alignment: .top) {
                 VStack(spacing: 0) {
-                    HStack(spacing: 4) { Image(systemName: socIcon).foregroundStyle(col); CardLabel(VW.soc) }
+                    CardLabel(VW.soc)
                     BigValue(text: fmt(obd.soc) + " %", color: col, size: compact ? 32 : 40)
                 }.frame(maxWidth: .infinity)
                 VStack(spacing: 0) { CardLabel(VW.range); BigValue(text: fmt(obd.rangeKm) + " km", size: compact ? 32 : 40) }.frame(maxWidth: .infinity)
@@ -237,7 +237,8 @@ struct EcoScale: View {
                         let x = px(t, size.width)
                         ctx.fill(Path(CGRect(x: x - 0.5, y: y + h + 1, width: 1, height: 4)), with: .color(Color.white.opacity(0.4)))
                         if Int(t) % 20 == 0 {
-                            ctx.draw(Text(String(Int(t))).font(.system(size: 11)).foregroundColor(Color.white.opacity(0.6)), at: CGPoint(x: x, y: y + h + 13))
+                            let anchor: UnitPoint = x < 10 ? .leading : (x > size.width - 10 ? .trailing : .center)
+                            ctx.draw(Text(String(Int(t))).font(.system(size: 11)).foregroundColor(Color.white.opacity(0.6)), at: CGPoint(x: x, y: y + h + 13), anchor: anchor)
                         }
                         t += 10
                     }
