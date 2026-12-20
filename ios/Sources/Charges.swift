@@ -196,15 +196,21 @@ extension ChargeStore {
 struct DriveLogView: View {
     @EnvironmentObject var obd: OBDSession
     @AppStorage("id7logseg") private var seg = 0
+    @ViewBuilder private var content: some View {
+        #if DEBUG
+        if seg >= 2 {
+            let all = ChargeStore.demoCharges()
+            NavigationStack { ChargeDetailView(c: (seg == 2 ? all.first(where: { $0.isDC }) : all.first(where: { !$0.isDC })) ?? all[0]) }
+        } else if seg == 0 { TripsView(store: obd.trips) } else { ChargesView(store: obd.charges) }
+        #else
+        if seg == 0 { TripsView(store: obd.trips) } else { ChargesView(store: obd.charges) }
+        #endif
+    }
     var body: some View {
         VStack(spacing: 0) {
             Picker("Bereich", selection: $seg) { Text("Fahrten").tag(0); Text("Laden").tag(1) }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.top, 6).padding(.bottom, 2)
-            #if DEBUG
-            if seg == 2 { NavigationStack { ChargeDetailView(c: ChargeStore.demoCharges().first(where: { $0.isDC }) ?? ChargeStore.demoCharges()[0]) } } else
-            if seg == 3 { NavigationStack { ChargeDetailView(c: ChargeStore.demoCharges().first(where: { !$0.isDC }) ?? ChargeStore.demoCharges()[0]) } } else
-            #endif
-            if seg == 0 { TripsView(store: obd.trips) } else { ChargesView(store: obd.charges) }
+            content
         }
     }
 }
