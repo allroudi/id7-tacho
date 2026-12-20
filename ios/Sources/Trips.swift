@@ -95,30 +95,35 @@ struct TripsView: View {
                         let vals = recent.compactMap { $0.avgCons }
                         let top = max(30.0, (vals.max() ?? 0) * 1.15)
                         let avg = tot.km >= 1 ? tot.kWh / tot.km * 100 : nil
-                        VStack(spacing: 4) {
-                            GeometryReader { g in
-                                ZStack(alignment: .bottomLeading) {
-                                    HStack(alignment: .bottom, spacing: 4) {
-                                        ForEach(Array(recent.enumerated()), id: \.element.id) { _, t in
-                                            let c = t.avgCons ?? 0
-                                            RoundedRectangle(cornerRadius: 3).fill(Color.green)
-                                                .frame(height: max(2, g.size.height * CGFloat(c / top)))
-                                        }
-                                    }
-                                    if let avg {
-                                        Rectangle().fill(Color.white.opacity(0.6)).frame(height: 1)
-                                            .offset(y: -g.size.height * CGFloat(avg / top))
+                        let step = top > 60 ? 20.0 : 10.0
+                        let ticks = Array(stride(from: 0.0, through: top, by: step))
+                        GeometryReader { g in
+                            let w = g.size.width - 34
+                            let h = g.size.height
+                            ZStack(alignment: .topLeading) {
+                                ForEach(ticks, id: \.self) { v in
+                                    let y = h * CGFloat(1 - v / top)
+                                    Rectangle().fill(Color.white.opacity(v == 0 ? 0.35 : 0.12)).frame(width: w, height: 1).offset(y: y)
+                                    Text("\(Int(v))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                                        .frame(width: 30, alignment: .leading).offset(x: w + 4, y: y - 7)
+                                }
+                                HStack(alignment: .bottom, spacing: 4) {
+                                    ForEach(Array(recent.enumerated()), id: \.element.id) { _, t in
+                                        let c = t.avgCons ?? 0
+                                        RoundedRectangle(cornerRadius: 3).fill(Color.green)
+                                            .frame(maxWidth: 40, minHeight: 2, maxHeight: max(2, h * CGFloat(c / top)))
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                                     }
                                 }
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                            }
-                            .frame(height: 120)
-                            HStack {
-                                Text("0").font(.caption2).foregroundStyle(.secondary)
-                                Spacer()
-                                if let avg { Text("Ø \(fmt(avg, 1)) · Skala bis \(Int(top))").font(.caption2).foregroundStyle(.secondary) }
+                                .frame(width: w, height: h)
+                                if let avg {
+                                    Rectangle().fill(Color.white.opacity(0.7)).frame(width: w, height: 1)
+                                        .offset(y: h * CGFloat(1 - avg / top))
+                                }
                             }
                         }
+                        .frame(height: 140)
+                        if let avg { Text("Ø \(fmt(avg, 1)) kWh/100 km (weiße Linie)").font(.caption2).foregroundStyle(.secondary) }
                     }
                 }
                 Section("Fahrten") {
