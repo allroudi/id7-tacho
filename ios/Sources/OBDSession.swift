@@ -275,6 +275,7 @@ final class OBDSession: ObservableObject {
         }
         chargeLearner = l
     }
+    #endif
 
     #if DEBUG
     /// Nur Debug-Build mit Startparameter „-demo“: Beispielwerte für Bildschirmtests, keine Verbindung nötig
