@@ -315,14 +315,21 @@ struct TripsView: View {
             let st = TripStats(rangeTrips)
             let allAvg = TripStats(store.trips).avgCons
             let cap = TripStats.usableCapacity(live: obd.energyKWh, soc: obd.soc, trips: store.trips)
+            #if DEBUG
+            let skip: Int = { let a = ProcessInfo.processInfo.arguments; if let i = a.firstIndex(of: "-skip"), i + 1 < a.count { return Int(a[i + 1]) ?? 0 }; return 0 }()
+            #else
+            let skip = 0
+            #endif
             List {
+              if skip < 1 {
                 Section {
                     Picker("Zeitraum", selection: $range) {
                         ForEach(TripRange.allCases) { r in Text(r.rawValue).tag(r) }
                     }
                     .pickerStyle(.segmented)
                 }
-                kpiSection(st, allAvg, cap)
+              }
+              if skip < 2 { kpiSection(st, allAvg, cap) }
                 if obd.tripKm >= 0.1 {
                     Section("Laufende Fahrt") {
                         HStack {
@@ -331,9 +338,13 @@ struct TripsView: View {
                         Button("Fahrt beenden und speichern") { obd.finishTrip() }
                     }
                 }
-                chartSection(rangeTrips, st.avgCons)
+              if skip < 3 { chartSection(rangeTrips, st.avgCons) }
+              if skip < 4 {
                 if st.n >= 1 { recordsSection(st) }
+              }
+              if skip < 5 {
                 if st.n >= 10 { patternSection(st) }
+              }
                 chargeSection()
                 listSection(rangeTrips, st.avgCons ?? allAvg)
                 if !store.trips.isEmpty {
