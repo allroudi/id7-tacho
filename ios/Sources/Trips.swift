@@ -92,14 +92,33 @@ struct TripsView: View {
                 }
                 if recent.count >= 2 {
                     Section("Verbrauch der letzten Fahrten (kWh/100 km)") {
-                        Chart {
-                            ForEach(Array(recent.enumerated()), id: \.element.id) { i, t in
-                                if let c = t.avgCons { BarMark(x: .value("Fahrt", i), y: .value("kWh/100 km", c), width: .ratio(0.7)).foregroundStyle(Color.green) }
+                        let vals = recent.compactMap { $0.avgCons }
+                        let top = max(30.0, (vals.max() ?? 0) * 1.15)
+                        let avg = tot.km >= 1 ? tot.kWh / tot.km * 100 : nil
+                        VStack(spacing: 4) {
+                            GeometryReader { g in
+                                ZStack(alignment: .bottomLeading) {
+                                    HStack(alignment: .bottom, spacing: 4) {
+                                        ForEach(Array(recent.enumerated()), id: \.element.id) { _, t in
+                                            let c = t.avgCons ?? 0
+                                            RoundedRectangle(cornerRadius: 3).fill(Color.green)
+                                                .frame(height: max(2, g.size.height * CGFloat(c / top)))
+                                        }
+                                    }
+                                    if let avg {
+                                        Rectangle().fill(Color.white.opacity(0.6)).frame(height: 1)
+                                            .offset(y: -g.size.height * CGFloat(avg / top))
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             }
-                            if tot.km >= 1 { RuleMark(y: .value("Ø", tot.kWh / tot.km * 100)).foregroundStyle(.white.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4])) }
+                            .frame(height: 120)
+                            HStack {
+                                Text("0").font(.caption2).foregroundStyle(.secondary)
+                                Spacer()
+                                if let avg { Text("Ø \(fmt(avg, 1)) · Skala bis \(Int(top))").font(.caption2).foregroundStyle(.secondary) }
+                            }
                         }
-                        .chartXAxis(.hidden)
-                        .frame(height: 120)
                     }
                 }
                 Section("Fahrten") {
