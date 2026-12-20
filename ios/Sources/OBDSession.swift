@@ -90,6 +90,12 @@ final class OBDSession: ObservableObject {
     var tripKm: Double { cur.km }
     var tripKWh: Double { cur.kWh }
     private var lastTripTick = Date()
+    // Ladevorgänge (Auswertung in Charges.swift)
+    let charges = ChargeStore()
+    @Published var curCharge: ChargeRecord? = OBDSession.loadCurCharge()
+    var lastChargeTick = Date()
+    var lastChargeSample = Date.distantPast
+    var chargeOfflineSince: Date?
     private var chargingSince: Date?
     private var offlineSince: Date?
     private var lastEff: Int?
@@ -317,6 +323,7 @@ final class OBDSession: ObservableObject {
         tripTick()
         learnCharge()
         checkLowSoc()
+        chargeTick()
         haTick()
         if saveCount % 10 == 0 { saveTrip() }
         locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
@@ -618,12 +625,12 @@ extension OBDSession {
         guard c.count >= 90, let lo = c.min(), let hi = c.max() else { return nil }
         return ((hi - lo) * 1000).rounded()
     }
-    private var haURL: URL? {
+    var haURL: URL? {
         let t = (UserDefaults.standard.string(forKey: Self.haURLKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, let u = URL(string: t), let sc = u.scheme?.lowercased(), sc == "https" || sc == "http" else { return nil }
         return u
     }
-    private func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+    func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
     /// Alle 30 s ein Live-Schnappschuss, solange verbunden und Ladestand bekannt
     func haTick() {
         guard haURL != nil, UserDefaults.standard.object(forKey: Self.haLiveKey) as? Bool ?? true,
@@ -657,7 +664,7 @@ extension OBDSession {
         if d.count == 1 { haStatus = "Noch keine Werte vom Auto – erst verbinden"; return }
         postToHA(d)
     }
-    private func postToHA(_ d: [String: Any]) {
+    func postToHA(_ d: [String: Any]) {
         guard let url = haURL, let body = try? JSONSerialization.data(withJSONObject: d) else { return }
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = body

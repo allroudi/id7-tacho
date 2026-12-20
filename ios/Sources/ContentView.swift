@@ -32,7 +32,7 @@ struct ContentView: View {
         TabView(selection: $tab) {
             DashboardView(tab: $tab, batSeg: $batSeg).tabItem { Label("Anzeige", systemImage: "gauge.with.dots.needle.67percent") }.tag(0)
             BatteryView(seg: $batSeg).tabItem { Label("Batterie", systemImage: "battery.100") }.tag(1)
-            TripsView(store: obd.trips).tabItem { Label("Fahrten", systemImage: "road.lanes") }.tag(5)
+            DriveLogView().tabItem { Label("Fahrten", systemImage: "road.lanes") }.tag(5)
             DTCView().tabItem { Label("Fehler", systemImage: "exclamationmark.triangle") }.tag(3)
             ConnectionView().tabItem { Label("Adapter", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
         }
