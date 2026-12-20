@@ -699,6 +699,8 @@ struct ConnectionView: View {
         @EnvironmentObject var obd: OBDSession
         @AppStorage("id7night") private var nightSetting = 0
         @AppStorage("id7focus") private var focusSetting = false
+        @AppStorage("id7haurl") private var haURL = ""
+        @AppStorage("id7halive") private var haLive = true
         @AppStorage("id7warn") private var warnOn = true
         @AppStorage("id7warn1") private var warn1 = 20
         @AppStorage("id7warn2") private var warn2 = 10
@@ -737,6 +739,13 @@ struct ConnectionView: View {
                             Text("Spitzenlader hat keinen eigenen Link. Lege in der Kurzbefehle-App einen Kurzbefehl „Spitzenlader“ mit der Aktion „App öffnen“ an; der Standard-Link startet ihn. Ohne ihn öffnet sich Apple Karten mit Ladestationen. Es wird nichts an die Ziel-App übertragen.").font(.footnote)
                         }
                         Text("Ein Hinweis erscheint auf der Anzeige und – wenn die App im Hintergrund ist – als Mitteilung (dafür Mitteilungen erlauben). Während des Ladens und kurz danach bleibt es still.").font(.footnote)
+                    }
+                    Section("Home Assistant (optional)") {
+                        TextField("Webhook-URL", text: $haURL).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        Toggle("Live-Werte alle 30 s senden", isOn: $haLive)
+                        LabeledContent("Status", value: obd.haStatus)
+                        Button("Test senden") { obd.testHA() }
+                        Text("Leer = es wird nichts gesendet. Gesendet werden nur Zahlenwerte aus dem Auto (Ladestand, Leistung, Akkutemperatur, Energieinhalt, Reichweite, geschätzte Ladeleistung, Zellspannungs-Differenz) und nach jeder Fahrt deren Summen (km, kWh, Verbrauch, Rekuperation, Tempo). Keine Positionsdaten.").font(.footnote)
                     }
                     Section("Darstellung") {
                         Picker("Nachtmodus", selection: $nightSetting) { Text("Auto").tag(0); Text("Aus").tag(1); Text("An").tag(2) }.pickerStyle(.segmented)

@@ -67,6 +67,7 @@ final class OBDSession: ObservableObject {
     @Published var logLines: [String] = []
     @Published var status = "Starte …"
     @Published var cellsVisible = false
+    @Published var haStatus = "–"
     @Published var tempVisible = false
 
     // Eco-Tempo + Straßentyp
@@ -97,7 +98,7 @@ final class OBDSession: ObservableObject {
     func resetTrip() { finishTrip() }
     /// Beendet die laufende Fahrt; ab 0,5 km wird sie im Fahrtenprotokoll gespeichert.
     func finishTrip() {
-        if cur.km >= 0.5 { trips.add(cur) }
+        if cur.km >= 0.5 { trips.add(cur); sendTripToHA(cur) }
         cur = TripRecord(); saveTrip()
     }
     private func saveTrip() { if let d = try? JSONEncoder().encode(cur) { UserDefaults.standard.set(d, forKey: "id7curTrip") } }
@@ -316,6 +317,7 @@ final class OBDSession: ObservableObject {
         tripTick()
         learnCharge()
         checkLowSoc()
+        haTick()
         if saveCount % 10 == 0 { saveTrip() }
         locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
         locator.housekeeping()
@@ -602,5 +604,68 @@ final class OBDSession: ObservableObject {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if link.state == .ready { startLoop() }
         }
+    }
+}
+
+
+// MARK: Home Assistant (optional, nur wenn eine Webhook-URL eingetragen ist)
+extension OBDSession {
+    static let haURLKey = "id7haurl"
+    static let haLiveKey = "id7halive"
+    /// Kleinste Zellspannung bis größte, in mV (nur wenn praktisch alle Zellen bekannt sind)
+    var cellDeltaMv: Double? {
+        let c = cells.compactMap { $0 }
+        guard c.count >= 90, let lo = c.min(), let hi = c.max() else { return nil }
+        return ((hi - lo) * 1000).rounded()
+    }
+    private var haURL: URL? {
+        let t = (UserDefaults.standard.string(forKey: Self.haURLKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, let u = URL(string: t), let sc = u.scheme?.lowercased(), sc == "https" || sc == "http" else { return nil }
+        return u
+    }
+    private func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+    /// Alle 30 s ein Live-Schnappschuss, solange verbunden und Ladestand bekannt
+    func haTick() {
+        guard haURL != nil, UserDefaults.standard.object(forKey: Self.haLiveKey) as? Bool ?? true,
+              link.state == .ready, saveCount % 30 == 0, let s = soc else { return }
+        var d: [String: Any] = ["type": "live", "soc": r1(s)]
+        if let p = power { d["power"] = r1(p) }
+        if let t = batTemp { d["batTemp"] = r1(t) }
+        if let e = energyKWh { d["energy"] = r1(e) }
+        if let r = rangeKm { d["range"] = Int(r.rounded()) }
+        if let f = fastChargeEstimate { d["fastKw"] = f }
+        if let c = cellDeltaMv { d["cellDeltaMv"] = c }
+        postToHA(d)
+    }
+    func sendTripToHA(_ t: TripRecord) {
+        guard haURL != nil else { return }
+        var d: [String: Any] = ["type": "trip", "start": ISO8601DateFormatter().string(from: t.start),
+                                "km": r1(t.km), "kWh": (t.kWh * 100).rounded() / 100, "maxSpeed": Int(t.maxSpeed.rounded())]
+        if let c = t.avgCons { d["cons"] = r1(c) }
+        if let r = t.regenShare { d["regenPct"] = Int((r * 100).rounded()) }
+        if let e = t.effAvg { d["effPct"] = e }
+        if let a = t.avgSpeed { d["avgSpeed"] = Int(a.rounded()) }
+        postToHA(d)
+    }
+    /// „Test senden“ im Adapter-Tab
+    func testHA() {
+        var d: [String: Any] = ["type": "live"]
+        if let s = soc { d["soc"] = r1(s) }
+        if let t = batTemp { d["batTemp"] = r1(t) }
+        if let p = power { d["power"] = r1(p) }
+        if haURL == nil { haStatus = "Keine gültige URL eingetragen"; return }
+        if d.count == 1 { haStatus = "Noch keine Werte vom Auto – erst verbinden"; return }
+        postToHA(d)
+    }
+    private func postToHA(_ d: [String: Any]) {
+        guard let url = haURL, let body = try? JSONSerialization.data(withJSONObject: d) else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = body
+        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+            let msg = ok ? "Gesendet \(f.string(from: Date())) ✓" : "Fehler \(f.string(from: Date())): " + (err?.localizedDescription ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")
+            DispatchQueue.main.async { self?.haStatus = msg }
+        }.resume()
     }
 }
