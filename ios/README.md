@@ -1,20 +1,52 @@
-# ID.7 Tacho – iOS-App (SwiftUI, CoreBluetooth)
+# ID.7 Tacho
 
-Native Version der Web-App. Nur lesend (UDS-Dienst 22), keine Schreib-/Löschbefehle.
+Eigener Tacho und Auswertungen für den VW ID.7: iPhone-App (SwiftUI) und Web-App.
+Die Daten kommen über einen Bluetooth-OBD-Adapter (BLE) aus dem Auto.
+Ein kleines Wochenendprojekt, gebaut mit Claude.
 
-## Auf dem Mac bauen
-1. `brew install xcodegen`
-2. In diesem Ordner: `xcodegen` → erzeugt `ID7Tacho.xcodeproj`
-3. Projekt öffnen, bei *Signing & Capabilities* die eigene Apple-ID als Team wählen und eine eigene Bundle-ID eintragen (statt `com.example.id7tacho`).
-4. iPhone anschließen, als Ziel wählen, starten (Entwicklermodus am iPhone aktivieren).
+**Kein Angebot von Volkswagen.** Nutzung auf eigene Gefahr. Während der Fahrt nicht bedienen.
 
-## Auto-Verbindung
-- Beim ersten Start sucht die App BLE-Adapter und verbindet sich mit dem ersten passenden (Name enthält vlink/obd/…); sonst Auswahl im Tab „Adapter“.
-- UUID und Name werden lokal (UserDefaults) gemerkt. Danach verbindet iOS automatisch, sobald der Adapter in Reichweite ist; bei Verbindungsverlust wird sofort neu verbunden (auch im Hintergrund, `bluetooth-central`).
+## Was die iPhone-App zeigt
+- Tacho mit Live-Werten, Leistung, Rekuperation, Effizienz und Eco-Tempo
+- Ladestand, Reichweite, Akkutemperatur, geschätzte maximale Ladeleistung
+- Fahrten mit Verbrauch und Rekuperation
+- Zellspannungen und Temperaturen
+- Fehlerspeicher (nur lesen)
 
-## Stand
-Portiert: Verbindung, Geschwindigkeit, Leistung, Ladestand, Reichweite, Akku-Temperatur, Spannung, Ladeerkennung, Zellenspannungen mit Auffälligkeiten.
-Noch offen (Web-App hat sie): Eco-Tempo/Straßentyp (per GPS), Fehlerspeicher, Temperaturseite, Schnellladefähigkeits-Schätzung, Wert-Suche/Mitschnitt.
+Die iPhone-App sendet an das Auto nur Lese-Abfragen (UDS-Dienste 22 und 19). Sie löscht und verändert nichts.
 
-PID-Quellen: OBDb (CC BY-SA 4.0), https://github.com/OBDb
-Hinweis: Dieser Code wurde ohne Xcode geschrieben und noch nicht kompiliert – kleine Compilerfehler beim ersten Build sind möglich.
+## Erprobt mit
+- ID.7 Pro Tourer (77 kWh), Adapter „IOS-Vlink“ (BLE)
+
+Bei anderen Modellen können Werte fehlen oder falsch sein. Manche Werte sind am ID.7 noch nicht bestätigt
+(Kommentare im Quelltext). Die Ladeleistung ist eine Schätzung.
+
+## iPhone-App selbst bauen
+Du brauchst einen Mac mit Xcode, ein iPhone ab iOS 17 und eine Apple-ID.
+
+1. `ios/ID7Tacho.xcodeproj` in Xcode öffnen.
+2. Bei beiden Targets (App und Widget) unter *Signing & Capabilities* das eigene Team wählen.
+3. In den *Build Settings* des Projekts `APP_BUNDLE_ID` durch eine eigene Kennung ersetzen (statt `com.example.id7tacho`).
+4. iPhone anschließen, Entwicklermodus einschalten, starten.
+
+Mit kostenloser Apple-ID läuft die App 7 Tage, danach neu installieren.
+`xcodegen` bitte nicht ausführen: `project.yml` ist älter und kennt das Widget nicht.
+
+## Web-App
+`index.html` über HTTPS öffnen: Chrome auf Android oder am Computer, auf dem iPhone im Browser „Bluefy“.
+Ihr Funktionsumfang kann von der iPhone-App abweichen.
+
+## Datenschutz
+Fahrten bleiben auf dem Gerät. Ist im Tab „Adapter“ die Straßentyp-Erkennung eingeschaltet, gehen während der
+Fahrt grobe Kachel-Koordinaten (etwa 1 km) ohne Kennung an overpass-api.de; der Server sieht dabei die IP-Adresse.
+
+## Lade-App
+Die Warnung bei niedrigem Ladestand kann eine Lade-App öffnen. Voreingestellt ist ein Kurzbefehl namens
+„Spitzenlader“; im Tab „Adapter“ lässt sich ein eigener Link eintragen. Sonst öffnet sich Apple Karten.
+
+## Quellen
+PID-Definitionen für die MEB-Plattform: [OBDb](https://github.com/OBDb) (CC BY-SA 4.0) und
+[WiCAN](https://github.com/meatpiHQ/wican-fw). Für übernommene Daten gelten deren Lizenzbedingungen.
+
+## Lizenz
+MIT, siehe [LICENSE](LICENSE). Daten von OBDb und WiCAN behalten ihre eigenen Lizenzen.
