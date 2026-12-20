@@ -117,7 +117,12 @@ final class OBDSession: ObservableObject {
         cur.km += sp * dt / 3600
         cur.kWh += p * dt / 3600
         if p < 0 { cur.regenKWh += -p * dt / 3600 }
-        if sp > 1 { cur.movingSec += dt }
+        if sp > 1 {
+            cur.movingSec += dt
+            var rs = cur.roadSec ?? [:]
+            rs[road.current.tripKey, default: 0] += dt       // Straßentyp live bekannt (manuell, GPS oder Tempoverlauf)
+            cur.roadSec = rs
+        }
         cur.maxSpeed = max(cur.maxSpeed, sp)
         if sp >= 20, let e = lastEff { cur.effSum += Double(e); cur.effN += 1 }
         if let sc = soc { cur.socEnd = sc }
@@ -144,6 +149,7 @@ final class OBDSession: ObservableObject {
         link.onLost = { [weak self] in MainActor.assumeIsolated { self?.stopLoop(); self?.status = "Adapter getrennt – verbinde neu …" } }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-demo") { startDemo() }
+        if ProcessInfo.processInfo.arguments.contains("-demo-trips") { seedDemoCharge() }
         #endif
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -251,6 +257,23 @@ final class OBDSession: ObservableObject {
     var rangeKm: Double? {
         let r = val("range", maxAge: 600) ?? val("range2", maxAge: 600)
         return r.flatMap { (0...1000).contains($0) ? $0 : nil }
+    }
+
+    #if DEBUG
+    /// Nur Debug-Build mit „-demo-trips“: einige gelernte Ladepunkte für die Anzeige (wird nicht gespeichert)
+    private func seedDemoCharge() {
+        var l = ChargeLearner()
+        for si in 1..<19 {
+            for tc in [2.5, 12.5, 22.5, 32.5] {
+                let soc = Double(si) * 5 + 2.5
+                let peak = 60 + 3 * tc
+                let fall = soc < 60 ? 1.0 : max(0.3, 1 - (soc - 60) / 50)
+                let kW = max(25, min(190, peak * fall))
+                let key = "\(si)_\(Int((tc / 5).rounded(.down)))"
+                l.bins[key] = ChargeLearner.Bin(soc: soc, temp: tc, kW: kW, n: 12)
+            }
+        }
+        chargeLearner = l
     }
 
     #if DEBUG
