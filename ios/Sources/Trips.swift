@@ -93,8 +93,8 @@ struct TripsView: View {
                 if recent.count >= 2 {
                     Section("Verbrauch der letzten Fahrten (kWh/100 km)") {
                         Chart {
-                            ForEach(recent) { t in
-                                if let c = t.avgCons { BarMark(x: .value("Fahrt", t.start, unit: .minute), y: .value("kWh/100 km", c)).foregroundStyle(Color.green) }
+                            ForEach(Array(recent.enumerated()), id: \.element.id) { i, t in
+                                if let c = t.avgCons { BarMark(x: .value("Fahrt", i), y: .value("kWh/100 km", c), width: .ratio(0.7)).foregroundStyle(Color.green) }
                             }
                             if tot.km >= 1 { RuleMark(y: .value("Ø", tot.kWh / tot.km * 100)).foregroundStyle(.white.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4])) }
                         }
