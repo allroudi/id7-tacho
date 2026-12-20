@@ -200,6 +200,10 @@ struct DriveLogView: View {
         VStack(spacing: 0) {
             Picker("Bereich", selection: $seg) { Text("Fahrten").tag(0); Text("Laden").tag(1) }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.top, 6).padding(.bottom, 2)
+            #if DEBUG
+            if seg == 2 { NavigationStack { ChargeDetailView(c: ChargeStore.demoCharges().first(where: { $0.isDC }) ?? ChargeStore.demoCharges()[0]) } } else
+            if seg == 3 { NavigationStack { ChargeDetailView(c: ChargeStore.demoCharges().first(where: { !$0.isDC }) ?? ChargeStore.demoCharges()[0]) } } else
+            #endif
             if seg == 0 { TripsView(store: obd.trips) } else { ChargesView(store: obd.charges) }
         }
     }
