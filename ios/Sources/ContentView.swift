@@ -15,7 +15,15 @@ struct ContentView: View {
     @EnvironmentObject var obd: OBDSession
     @StateObject private var night = NightMode()
     @AppStorage("id7night") private var nightSetting = 0      // 0 Auto, 1 Aus, 2 An
+    #if DEBUG
+    @State private var tab: Int = {
+        let a = ProcessInfo.processInfo.arguments
+        if let i = a.firstIndex(of: "-tab"), i + 1 < a.count, let n = Int(a[i + 1]) { return n }
+        return 0
+    }()
+    #else
     @State private var tab = 0
+    #endif
     @State private var batSeg = 0
     private func updateVisible() { obd.cellsVisible = (tab == 1 && batSeg == 0); obd.tempVisible = (tab == 1 && batSeg == 1) }
     private var dim: Bool { nightSetting == 2 || (nightSetting == 0 && night.autoNight) }
