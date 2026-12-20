@@ -26,7 +26,7 @@ struct TripRecord: Codable, Identifiable, Equatable {
     /// Anteil der zurückgewonnenen Energie an der insgesamt verbrauchten (0…1)
     var regenShare: Double? {
         let d = kWh + regenKWh
-        return d > 0.2 ? regenKWh / d : nil
+        return d > 0.2 ? min(1, max(0, regenKWh / d)) : nil
     }
     /// Verbrauchte Prozentpunkte Ladestand
     var socUsed: Double? {
@@ -81,7 +81,7 @@ struct TripStats {
         regenKWh = ts.reduce(0) { $0 + $1.regenKWh }
         if km >= 1 { avgCons = kWh / km * 100 }
         let gross = kWh + regenKWh
-        if gross > 0.2 { regenShare = regenKWh / gross }
+        if gross > 0.2 { regenShare = min(1, max(0, regenKWh / gross)) }
         let effN = ts.reduce(0) { $0 + $1.effN }
         if effN > 10 { effAvg = ts.reduce(0) { $0 + $1.effSum } / Double(effN) }
         let mov = ts.reduce(0) { $0 + $1.movingSec }
@@ -154,7 +154,10 @@ final class TripStore: ObservableObject {
             return
         }
         #endif
-        if let d = try? Data(contentsOf: url), let t = try? JSONDecoder().decode([TripRecord].self, from: d) { trips = t }
+        if let d = try? Data(contentsOf: url) {
+            if let t = try? JSONDecoder().decode([TripRecord].self, from: d) { trips = t }
+            else { try? d.write(to: url.deletingLastPathComponent().appendingPathComponent("trips.corrupt.json"), options: .atomic) }  // Sicherung, falls Dekodieren scheitert
+        }
     }
     func add(_ t: TripRecord) {
         trips.insert(t, at: 0)

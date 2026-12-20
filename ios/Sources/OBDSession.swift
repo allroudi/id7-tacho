@@ -102,7 +102,7 @@ final class OBDSession: ObservableObject {
     }
     private func saveTrip() { if let d = try? JSONEncoder().encode(cur) { UserDefaults.standard.set(d, forKey: "id7curTrip") } }
     private func tripTick() {
-        let now = Date(); let dt = min(3, now.timeIntervalSince(lastTripTick)); lastTripTick = now
+        let now = Date(); let dt = max(0, min(3, now.timeIntervalSince(lastTripTick))); lastTripTick = now
         if cur.km > 0, now.timeIntervalSince(cur.end) > 1800 { finishTrip() }                    // liegen gebliebene Fahrt (z. B. App war beendet)
         if link.state != .ready {
             if offlineSince == nil { offlineSince = now }
