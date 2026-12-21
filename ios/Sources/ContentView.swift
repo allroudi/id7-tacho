@@ -456,12 +456,20 @@ struct DashboardView: View {
         }
     }
 
+    @ViewBuilder private var outsideChip: some View {
+        if let t = obd.outsideTemp {
+            Label(fmt(t, 0) + " °C", systemImage: "thermometer.medium")
+                .font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Color.secondary).lineLimit(1).fixedSize()
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 6) {
             Circle().fill(statusDot).frame(width: 8, height: 8)
             Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
             lowBadge
             Spacer()
+            outsideChip
             Button { focus.toggle() } label: { Image(systemName: focus ? "square.grid.2x2" : "scope").font(.title3) }
         }
     }
@@ -539,6 +547,7 @@ struct DashboardView: View {
                 menu
                 Circle().fill(statusDot).frame(width: 8, height: 8)
                 lowBadge
+                outsideChip
             }
             .padding(.leading, 14).padding(.top, 10)
         }
@@ -568,6 +577,7 @@ struct DashboardView: View {
                 Circle().fill(statusDot).frame(width: 8, height: 8)
                 Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
                 lowBadge
+                outsideChip
             }
             .frame(maxWidth: s.width * 0.50 - 10, alignment: .leading)
             .padding(.leading, 14).padding(.top, 10)

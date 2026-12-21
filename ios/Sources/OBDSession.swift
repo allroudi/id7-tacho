@@ -59,7 +59,7 @@ final class OBDSession: ObservableObject {
         PID(key: "acRpm", group: "hvac", cmd: "222603", every: 6, optional: true, page: "temp") { b in b.count >= 1 ? Double(b[0]) * 100 : nil },
         PID(key: "evap", group: "hvac", cmd: "222612", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) / 10 : nil },
         PID(key: "cabin", group: "hvac", cmd: "222613", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) / 10 : nil },
-        PID(key: "outT", group: "hvac", cmd: "22260A", every: 8, optional: true, page: "temp") { b in b.count >= 1 ? Double(b[0]) * 0.5 - 50 : nil }
+        PID(key: "outT", group: "hvac", cmd: "22260A", every: 8, optional: true) { b in b.count >= 1 ? Double(b[0]) * 0.5 - 50 : nil }
     ]
 
     nonisolated static func i16(_ a: UInt8, _ b: UInt8) -> Double { Double(Int16(bitPattern: UInt16(a) << 8 | UInt16(b))) }
@@ -134,6 +134,7 @@ final class OBDSession: ObservableObject {
         if p < 0 { cur.regenKWh += -p * dt / 3600 }
         if sp > 1 {
             cur.movingSec += dt
+            if let ot = outsideTemp { cur.tempSum = (cur.tempSum ?? 0) + ot * dt; cur.tempSec = (cur.tempSec ?? 0) + dt }
             var rs = cur.roadSec ?? [:]
             rs[road.current.tripKey, default: 0] += dt       // Straßentyp live bekannt (manuell, GPS oder Tempoverlauf)
             cur.roadSec = rs
@@ -209,6 +210,7 @@ final class OBDSession: ObservableObject {
     }
     var voltage: Double? { val("voltage", maxAge: 40) }
     var soc: Double? { val("soc", maxAge: 120) }
+    var outsideTemp: Double? { val("outT", maxAge: 400).flatMap { (-50...60).contains($0) ? $0 : nil } }
     var batTemp: Double? { val("batTemp", maxAge: 400).flatMap { (-40...80).contains($0) ? $0 : nil } }
     /// Geschätzte Schnellladefähigkeit in kW (≈): aus Akku-Temperatur und Ladestand, nur an wenigen Punkten (ca. 5–9 °C, 42–48 %) kalibriert.
     /// Der echte Wert der Infotainment-Anzeige ist per OBD nicht lesbar. Nur wenn die Temperatur frisch ist und nicht gerade geladen wird.
@@ -311,7 +313,7 @@ final class OBDSession: ObservableObject {
                 let v = 92 + 18 * sin(t / 6)
                 let now = Date()
                 self.values["speed"] = (v, now); self.values["voltage"] = (352, now); self.values["current"] = (80 + 40 * sin(t / 6), now)
-                self.values["torque"] = (210 * sin(t / 6) + 40, now); self.values["rpm"] = (3200 + 900 * sin(t / 6), now); self.values["soc"] = (ProcessInfo.processInfo.arguments.contains("-demo-low") ? 18 : 62, now); self.values["batTemp"] = (14.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
+                self.values["torque"] = (210 * sin(t / 6) + 40, now); self.values["rpm"] = (3200 + 900 * sin(t / 6), now); self.values["soc"] = (ProcessInfo.processInfo.arguments.contains("-demo-low") ? 18 : 62, now); self.values["batTemp"] = (14.5, now); self.values["outT"] = (6.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
                 self.status = "Verbunden: Demo ✓"
                 t += 1
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -609,6 +611,7 @@ final class OBDSession: ObservableObject {
         case "soc": return preciseBMS ? 8 : (charging ? 10 : 25)
         case "batTemp": return preciseBMS ? 8 : (charging ? 20 : 60)
         case "rpm", "torque": return 4
+        case "outT": return tempVisible ? 8 : 90      // Außentemperatur ändert sich langsam: nur einmal pro Minute
         default: return p.every
         }
     }
@@ -734,10 +737,8 @@ extension OBDSession {
         var d: [String: Any] = ["type": "live", "soc": r1(s)]
         if let p = power { d["power"] = r1(p) }
         if let t = batTemp { d["batTemp"] = r1(t) }
-        if let e = energyKWh { d["energy"] = r1(e) }
         if let r = rangeKm { d["range"] = Int(r.rounded()) }
         if let f = fastChargeEstimate { d["fastKw"] = f }
-        if let c = cellDeltaMv { d["cellDeltaMv"] = c }
         postToHA(d)
     }
     func sendTripToHA(_ t: TripRecord) {

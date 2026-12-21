@@ -21,6 +21,8 @@ struct TripRecord: Codable, Identifiable, Equatable {
     var odoEnd: Double?
     var kmIntegrated: Double?        // aus dem Tempo aufsummierte Strecke, falls per Kilometerstand korrigiert
     var kmCorrected: Bool?
+    var tempSum: Double?             // Außentemperatur × Sekunden (zeitgewichtet), nur während der Fahrt
+    var tempSec: Double?
     var roadSec: [String: Double]?   // Sekunden je Straßentyp: "stadt", "land", "ab" (optional → alte Fahrten laden weiter)
 
     /// Gleicht die aufsummierte Strecke mit dem Kilometerstand ab. Weicht sie um mehr als die Anzeige-Rundung ab (Lücken in der
@@ -36,6 +38,8 @@ struct TripRecord: Codable, Identifiable, Equatable {
     }
 
     var avgCons: Double? { km >= 0.5 ? kWh / km * 100 : nil }
+    /// Ø-Außentemperatur der Fahrt in °C
+    var avgOutside: Double? { if let a = tempSum, let b = tempSec, b > 30 { return a / b }; return nil }
     var avgSpeed: Double? { movingSec > 30 ? km / movingSec * 3600 : nil }
     var effAvg: Int? { effN > 10 ? Int((effSum / Double(effN)).rounded()) : nil }
     var duration: TimeInterval { end.timeIntervalSince(start) }
@@ -193,12 +197,12 @@ final class TripStore: ObservableObject {
 
     var csv: String {
         let f = ISO8601DateFormatter()
-        var s = "Start;Ende;km;kWh;kWh/100km;Ø km/h;Max km/h;Ladestand Start;Ladestand Ende;Rekuperation kWh;Effizienz %;Rekup.-Anteil %;Kilometerstand Start;Kilometerstand Ende\n"
+        var s = "Start;Ende;km;kWh;kWh/100km;Ø km/h;Max km/h;Ladestand Start;Ladestand Ende;Rekuperation kWh;Effizienz %;Rekup.-Anteil %;Kilometerstand Start;Kilometerstand Ende;Außentemperatur °C\n"
         func n(_ v: Double?, _ d: Int = 1) -> String { v.map { String(format: "%.\(d)f", $0).replacingOccurrences(of: ".", with: ",") } ?? "" }
         for t in trips.reversed() {
             s += [f.string(from: t.start), f.string(from: t.end), n(t.km), n(t.kWh, 2), n(t.avgCons), n(t.avgSpeed, 0), n(t.maxSpeed, 0),
                   n(t.socStart, 0), n(t.socEnd, 0), n(t.regenKWh, 2), t.effAvg.map(String.init) ?? "",
-                  n(t.regenShare.map { $0 * 100 }, 0), n(t.odoStart, 0), n(t.odoEnd, 0)].joined(separator: ";") + "\n"
+                  n(t.regenShare.map { $0 * 100 }, 0), n(t.odoStart, 0), n(t.odoEnd, 0), n(t.avgOutside, 1)].joined(separator: ";") + "\n"
         }
         return s
     }
@@ -363,6 +367,7 @@ struct TripsView: View {
               }
               if skip < 5 {
                 if st.n >= 10 { patternSection(st) }
+                tempSection(rangeTrips, st.avgCons)
               }
                 chargeSection()
                 listSection(rangeTrips, st.avgCons ?? allAvg)
@@ -515,6 +520,30 @@ struct TripsView: View {
 
     // i) Schnellladen – gelernt
     @ViewBuilder
+    private func tempSection(_ rangeTrips: [TripRecord], _ avg: Double?) -> some View {
+        let bands: [(String, ClosedRange<Double>)] = [("unter 0 °C", -99...(-0.01)), ("0–10 °C", 0...9.99), ("10–20 °C", 10...19.99), ("ab 20 °C", 20...99)]
+        let rows: [(String, Double, Int)] = bands.compactMap { b in
+            let ts = rangeTrips.filter { ($0.avgOutside.map { b.1.contains($0) } ?? false) && $0.km >= 1 }
+            let km = ts.reduce(0) { $0 + $1.km }, kwh = ts.reduce(0) { $0 + $1.kWh }
+            return km >= 5 ? (b.0, kwh / km * 100, ts.count) : nil
+        }
+        if rows.count >= 1 {
+            Section("Verbrauch nach Außentemperatur") {
+                ForEach(rows, id: \.0) { r in
+                    HStack {
+                        Circle().fill(consColor(r.1, avg: avg ?? r.1)).frame(width: 10, height: 10)
+                        Text(r.0)
+                        Spacer()
+                        Text("\(fmt(r.1, 1)) kWh/100 km").monospacedDigit().foregroundStyle(.green)
+                        Text("\(r.2)×").font(.footnote).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+                    }
+                }
+                Text("Nur Fahrten mit gemessener Außentemperatur, je Bereich ab 5 km.").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
     private func chargeSection() -> some View {
         let pts: [ChargeLearner.Bin] = obd.chargeLearner.bins.sorted { $0.key < $1.key }.map { $0.value }.filter { $0.n >= 10 }
         if !pts.isEmpty {
@@ -574,7 +603,7 @@ struct TripsView: View {
                                 Spacer()
                                 Text(t.avgCons.map { fmt($0, 1) + " kWh/100 km" } ?? "–").font(.subheadline.monospacedDigit()).foregroundStyle(.green)
                             }
-                            Text(["\(fmt(t.km, 1)) km", tripDur(t.duration), t.avgSpeed.map { "Ø \(fmt($0, 0)) km/h" }, "max \(fmt(t.maxSpeed, 0))"].compactMap { $0 }.joined(separator: " · "))
+                            Text(["\(fmt(t.km, 1)) km", tripDur(t.duration), t.avgSpeed.map { "Ø \(fmt($0, 0)) km/h" }, "max \(fmt(t.maxSpeed, 0))", t.avgOutside.map { "\(fmt($0, 0)) °C" }].compactMap { $0 }.joined(separator: " · "))
                                 .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                             Text(["\(fmt(t.socStart, 0)) → \(fmt(t.socEnd, 0)) %", "\(fmt(t.kWh, 1)) kWh", t.regenKWh >= 0.05 ? "Rekup. \(fmt(t.regenKWh, 1)) kWh" : nil, t.effAvg.map { "Effizienz \($0) %" }].compactMap { $0 }.joined(separator: " · "))
                                 .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
@@ -649,6 +678,7 @@ struct TripDetailView: View {
                 statTile(fmt(t.avgSpeed, 0), "Ø km/h")
                 statTile(fmt(t.maxSpeed, 0), "max km/h")
                 statTile(t.effAvg.map { "\($0) %" } ?? "–", "Effizienz")
+                statTile(t.avgOutside.map { fmt($0, 0) + " °C" } ?? "–", "Außen Ø")
             }
             if let a = t.odoStart, let b = t.odoEnd {
                 Divider().padding(.vertical, 4)
@@ -797,6 +827,9 @@ extension TripStore {
             t.socStart = socStart
             t.socEnd = socStart - used
             t.effN = effN
+            let tc = 4 + 12 * (1 + sin(Double(i) / 6)) / 2 + next() * 5 - cons * 0.0   // Demo: Außentemperatur
+            t.tempSum = tc * moving; t.tempSec = moving
+            if tc < 8 { t.kWh *= 1 + (8 - tc) * 0.012; t.regenKWh *= 1 }
             t.effSum = Double(effN) * (75 + next() * 20)
             if i % 2 == 0 {
                 let f: (Double, Double, Double) = speed < 35 ? (0.75, 0.20, 0.05) : (speed < 70 ? (0.30, 0.50, 0.20) : (0.05, 0.25, 0.70))
