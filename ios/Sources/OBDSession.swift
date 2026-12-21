@@ -174,6 +174,10 @@ final class OBDSession: ObservableObject {
     private var loop: Task<Void, Never>?
 
     init() {
+        // letzte Außentemperatur behalten: das Klimasteuergerät antwortet nur bei laufender Klimaanlage
+        if let a = UserDefaults.standard.array(forKey: "id7outT") as? [Double], a.count == 2, Date().timeIntervalSince1970 - a[1] < 6 * 3600 {
+            values["outT"] = (a[0], Date(timeIntervalSince1970: a[1]))
+        }
         link.onLog = { [weak self] s in MainActor.assumeIsolated { self?.log(s) } }
         link.onData = { [weak self] s in MainActor.assumeIsolated { self?.feed(s) } }
         link.onReady = { [weak self] in MainActor.assumeIsolated { self?.startLoop() } }
@@ -216,7 +220,7 @@ final class OBDSession: ObservableObject {
     }
     var voltage: Double? { val("voltage", maxAge: 40) }
     var soc: Double? { val("soc", maxAge: 120) }
-    var outsideTemp: Double? { val("outT", maxAge: 400).flatMap { (-50...60).contains($0) ? $0 : nil } }
+    var outsideTemp: Double? { val("outT", maxAge: 6 * 3600).flatMap { (-50...60).contains($0) ? $0 : nil } }
     var batTemp: Double? { val("batTemp", maxAge: 400).flatMap { (-40...80).contains($0) ? $0 : nil } }
     /// Geschätzte Schnellladefähigkeit in kW (≈): aus Akku-Temperatur und Ladestand, nur an wenigen Punkten (ca. 5–9 °C, 42–48 %) kalibriert.
     /// Der echte Wert der Infotainment-Anzeige ist per OBD nicht lesbar. Nur wenn die Temperatur frisch ist und nicht gerade geladen wird.
@@ -680,6 +684,7 @@ final class OBDSession: ObservableObject {
                     let prefix = String(format: "%02X", Int(p.cmd.prefix(2), radix: 16)! + 0x40) + p.cmd.dropFirst(2)
                     if let raw, let b = Self.parse(raw, prefix: prefix), let v = p.decode(b), v.isFinite {
                         values[p.key] = (v, Date()); backoff[p.key] = 0; got += 1
+                        if p.key == "outT" { UserDefaults.standard.set([v, Date().timeIntervalSince1970], forKey: "id7outT") }
                         for a in p.also { if let av = a.decode(b), av.isFinite { values[a.key] = (av, Date()) } }
                         if p.key == "odo" { odoFails = 0; if (speed ?? 99) < 1 { odoStanding = v; odoDirty = false } }
                     } else if p.key == "odo" {
