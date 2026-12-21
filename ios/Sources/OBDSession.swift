@@ -67,12 +67,26 @@ final class OBDSession: ObservableObject {
     let link = BLELink()
     let locator = RoadLocator()
 
-    @Published private(set) var values: [String: (v: Double, t: Date)] = [:]
-    @Published private(set) var cells: [Double?] = Array(repeating: nil, count: 96)
-    @Published var logLines: [String] = []
+    // Messwerte, Zellen und Protokoll ändern sich sehr oft: die Ansichten werden dafür gebündelt aktualisiert (publishSoon)
+    private(set) var values: [String: (v: Double, t: Date)] = [:] { didSet { publishSoon() } }
+    private(set) var cells: [Double?] = Array(repeating: nil, count: 96) { didSet { publishSoon() } }
+    var logLines: [String] = [] { didSet { publishSoon() } }
+    private var publishPending = false
+    private func publishSoon() {
+        guard !publishPending else { return }
+        publishPending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard let self else { return }
+            self.publishPending = false
+            self.objectWillChange.send()
+        }
+    }
     @Published var status = "Starte …"
+    private func setStatus(_ s: String) { if status != s { status = s } }
     @Published var cellsVisible = false
     @Published var haStatus = "–"
+    private var haInFlight: Set<Data> = []
     @Published var tempVisible = false
 
     // Eco-Tempo + Straßentyp
@@ -85,6 +99,7 @@ final class OBDSession: ObservableObject {
     private var recentSpeeds: [Double] = []
     private var tickTask: Task<Void, Never>?
     private var saveCount = 0
+    var tickCount = 0
 
     // Laufende Fahrt (Summen aus Leistung × Zeit und Tempo × Zeit, netto inkl. Rekuperation)
     let trips = TripStore()
@@ -97,7 +112,9 @@ final class OBDSession: ObservableObject {
     private var lastTripTick = Date()
     /// Schlafmodus: Antwortet das Auto längere Zeit nicht (abgestellt), ruht die Abfrage – ständiges Anfragen hält die Steuergeräte wach
     /// und kann die Alarmanlage auslösen. 0 = nur beim Öffnen der App prüfen, 1 = alle 10 Min. eine Anfrage, 2 = immer weiter abfragen.
-    @Published private(set) var sleeping = false
+    @Published private(set) var sleeping = false {
+        didSet { UIApplication.shared.isIdleTimerDisabled = !sleeping }     // Display bleibt an, außer das Auto schläft
+    }
     private var wakeRequest = false
     func wake() { wakeRequest = true }
     private var sleepMode: Int { UserDefaults.standard.object(forKey: "id7sleep") == nil ? 1 : UserDefaults.standard.integer(forKey: "id7sleep") }
@@ -107,6 +124,7 @@ final class OBDSession: ObservableObject {
     @Published var curCharge: ChargeRecord? = OBDSession.loadCurCharge()
     var lastChargeTick = Date()
     var lastChargeSample = Date.distantPast
+    var chargeSampleInterval: TimeInterval = 10     // verdoppelt sich, wenn die Ladekurve voll ist
     var chargeOfflineSince: Date?
     private var chargingSince: Date?
     private var offlineSince: Date?
@@ -122,7 +140,11 @@ final class OBDSession: ObservableObject {
         if cur.km >= 0.5, cur.movingSec >= 60 { trips.add(cur); sendTripToHA(cur) }
         cur = TripRecord(); saveTrip()
     }
-    private func saveTrip() { if let d = try? JSONEncoder().encode(cur) { UserDefaults.standard.set(d, forKey: "id7curTrip") } }
+    private var savedTrip: TripRecord?
+    private func saveTrip() {
+        guard cur != savedTrip, let d = try? JSONEncoder().encode(cur) else { return }
+        UserDefaults.standard.set(d, forKey: "id7curTrip"); savedTrip = cur
+    }
     private func tripTick() {
         let now = Date(); let dt = max(0, min(8, now.timeIntervalSince(lastTripTick))); lastTripTick = now
         if cur.km > 0, now.timeIntervalSince(cur.end) > 1800 { finishTrip() }                    // liegen gebliebene Fahrt (z. B. App war beendet)
@@ -184,10 +206,12 @@ final class OBDSession: ObservableObject {
         if let a = UserDefaults.standard.array(forKey: "id7outT") as? [Double], a.count == 2, Date().timeIntervalSince1970 - a[1] < 6 * 3600 {
             values["outT"] = (a[0], Date(timeIntervalSince1970: a[1]))
         }
+        // fortgesetzte Ladung: bereits ausgedünnte Ladekurve nicht wieder im 10-s-Takt füllen
+        if let c = curCharge, let n = c.curve?.count, n >= 360 { chargeSampleInterval = max(10, c.duration / Double(n)) }
         link.onLog = { [weak self] s in MainActor.assumeIsolated { self?.log(s) } }
         link.onData = { [weak self] s in MainActor.assumeIsolated { self?.feed(s) } }
         link.onReady = { [weak self] in MainActor.assumeIsolated { self?.startLoop() } }
-        link.onLost = { [weak self] in MainActor.assumeIsolated { self?.stopLoop(); self?.status = "Adapter getrennt – verbinde neu …" } }
+        link.onLost = { [weak self] in MainActor.assumeIsolated { self?.stopLoop(); self?.cancelPendingDtc(); self?.setStatus("Adapter getrennt – verbinde neu …") } }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-demo") { startDemo() }
         if ProcessInfo.processInfo.arguments.contains("-demo-trips") { seedDemoCharge() }
@@ -200,9 +224,9 @@ final class OBDSession: ObservableObject {
         }
     }
 
+    private static let logFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
     func log(_ s: String) {
-        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-        logLines.append("\(f.string(from: Date())) \(s)")
+        logLines.append("\(Self.logFmt.string(from: Date())) \(s)")
         if logLines.count > 400 { logLines.removeFirst(100) }
     }
 
@@ -268,10 +292,10 @@ final class OBDSession: ObservableObject {
     static func requestNotificationPermission() { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
     private func checkLowSoc() {
         let levels = Self.warnLevels()
-        guard let s = soc, !levels.isEmpty else { lowSocLevel = nil; return }
-        if charging { warned = []; lowSocLevel = nil; return }
+        guard let s = soc, !levels.isEmpty else { if lowSocLevel != nil { lowSocLevel = nil }; return }
+        if charging { warned = []; if lowSocLevel != nil { lowSocLevel = nil }; return }
         let crossed = levels.filter { s <= Double($0) }
-        lowSocLevel = crossed.min()
+        if lowSocLevel != crossed.min() { lowSocLevel = crossed.min() }
         for l in levels where s >= Double(l) + 3 { warned.remove(l) }
         guard let l = crossed.min(), !warned.contains(l) else { return }
         warned.formUnion(crossed)
@@ -330,7 +354,7 @@ final class OBDSession: ObservableObject {
                 let now = Date()
                 self.values["speed"] = (v, now); self.values["voltage"] = (352, now); self.values["current"] = (80 + 40 * sin(t / 6), now)
                 self.values["torque"] = (210 * sin(t / 6) + 40, now); self.values["rpm"] = (3200 + 900 * sin(t / 6), now); self.values["soc"] = (ProcessInfo.processInfo.arguments.contains("-demo-low") ? 18 : 62, now); self.values["batTemp"] = (14.5, now); self.values["outT"] = (6.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
-                self.status = "Verbunden: Demo ✓"
+                self.setStatus("Verbunden: Demo ✓")
                 t += 1
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
@@ -348,21 +372,22 @@ final class OBDSession: ObservableObject {
         let cs = TachoAttributes.ContentState(
             speed: speed.map { Int($0.rounded()) }, power: power.map { ($0 * 10).rounded() / 10 },
             soc: soc.map { Int($0.rounded()) }, rangeKm: rangeKm.map { Int($0.rounded()) },
-            hint: hint, delta: delta, eff: st.eff, ecoSpeed: st.vopt, connected: link.state == .ready)
+            hint: hint, delta: delta, eff: st.eff, ecoSpeed: st.vopt, connected: link.state == .ready && !sleeping)
         lastEff = st.eff
         live.update(cs, appActive: UIApplication.shared.applicationState == .active)
     }
 
     private func tick() {
+        tickCount += 1
         pushLive()
         tripTick()
         learnCharge()
         checkLowSoc()
         chargeTick()
-        haTick()
         updateLinkStats()
-        if saveCount % 10 == 0 { saveTrip() }
-        locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
+        if tickCount % 10 == 0 { saveTrip() }
+        if tickCount % 300 == 0 { retryPendingHA() }     // z. B. erst nach dem Einbuchen ins Heim-WLAN erreichbar
+        locator.setActive(locator.enabled && link.state == .ready && !sleeping && UIApplication.shared.applicationState == .active)
         locator.housekeeping()
         if road.gps != locator.stableRoad { road.gps = locator.stableRoad }
         if let s = speed, s >= 15, let p = power { let i = p * 100 / s; consNow = consNow.map { $0 + (i - $0) * 0.2 } ?? i } else if consNow != nil { consNow = nil }
@@ -385,13 +410,11 @@ final class OBDSession: ObservableObject {
     func cycleRoad() { road.cycle() }
     var ecoState: EcoState { eco.state(road: road.current, speed: speed) }
     /// Reichweitengewinn in km, wenn man ab jetzt mit Eco-Tempo statt mit dem aktuellen Tempo führe
-    var ecoExtraKm: Int? {
-        let s = ecoState
+    func ecoExtraKm(_ s: EcoState) -> Int? {
         guard case .slower = s.hint, let e = energyKWh, let cn = s.costNow, cn > s.costOpt, s.costOpt > 0 else { return nil }
         let d = e * 100 / s.costOpt - e * 100 / cn
         return d >= 3 ? Int(d.rounded()) : nil
     }
-    var ecoInfo: (vopt: Int, eff: Int?) { eco.info(road: road.current, speed: speed) }
 
     // MARK: Fehlerspeicher
 
@@ -401,19 +424,26 @@ final class OBDSession: ObservableObject {
         if let s = speed, s > 5 { dtcMsg = "Nur im Stand möglich."; return }
         guard !dtcBusy else { return }
         dtcJob = true; dtcBusy = true; dtcMsg = "Starte …"
+        if sleeping { dtcMsg = "Auto schläft – wird geweckt …"; wake() }
+    }
+
+    /// Verbindung weg, bevor die Schleife den Auftrag begonnen hat: Knopf wieder freigeben
+    private func cancelPendingDtc() {
+        guard dtcJob else { return }
+        dtcJob = false; dtcBusy = false; dtcMsg = "Abgebrochen – Verbindung verloren."
     }
 
     private func dtcScan() async throws {
         var list: [DTCEcuResult] = []
         defer { dtcBusy = false }
         for e in dtcEcus {
-            if Task.isCancelled { return }
+            if Task.isCancelled { dtcMsg = "Abgebrochen – Verbindung verloren."; return }
             dtcMsg = "Frage \(e.name) …"
             do {
                 for c in e.init_ { _ = try await send(c, timeout: 3) }
                 let raw = try await send("1902FF", timeout: 5)
                 list.append(DTCDecode.parse(raw, ecu: e))
-            } catch OBDError.disconnected { throw OBDError.disconnected }
+            } catch OBDError.disconnected { dtcMsg = "Abgebrochen – Verbindung verloren."; throw OBDError.disconnected }
             catch { list.append(DTCEcuResult(addr: e.addr, name: e.name, state: .none, items: [])) }
         }
         dtcResults = list; dtcTime = Date(); dtcMsg = "Fertig."
@@ -432,7 +462,6 @@ final class OBDSession: ObservableObject {
     private var traceCfg: (group: String, dids: [String], interval: Double) = ("bms", [], 30)
     private var traceLast = Date.distantPast
     static var traceURL: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mitschnitt.txt") }
-    var traceText: String { (try? String(contentsOf: Self.traceURL, encoding: .utf8)) ?? "" }
 
     /// Sucht in einem DID-Bereich nach Antworten, die einen gesuchten Wert (Anzeige am Auto) enthalten.
     func startScan(group: String, from: String, to: String, targets: String) {
@@ -444,6 +473,7 @@ final class OBDSession: ObservableObject {
             scanMsg = "Eingabe prüfen: Wert > 0 (bis zu 4, mit Leerzeichen getrennt), Hex-Bereich höchstens 1024 Kennungen."; return
         }
         scanParams = (group, f, e, ts); scanStop = false; scanBusy = true; scanResults = []; scanMsg = "Startet nach der laufenden Abfrage …"
+        if sleeping { scanMsg = "Auto schläft – wird geweckt …"; wake() }
     }
     func stopScan() { scanStop = true }
 
@@ -508,6 +538,7 @@ final class OBDSession: ObservableObject {
         guard !list.isEmpty, list.count <= 40, Self.groups[group] != nil else { scanMsg = "Eingabe prüfen: 4-stellige Hex-DIDs, höchstens 40."; return }
         traceCfg = (group, list, max(10, interval)); traceLast = .distantPast; traceOn = true
         scanMsg = "Mitschnitt läuft."
+        if sleeping { wake() }
     }
     func stopTrace() { traceOn = false; scanMsg = "Mitschnitt beendet." }
     func clearTrace() { try? FileManager.default.removeItem(at: Self.traceURL); traceCount = 0 }
@@ -645,7 +676,7 @@ final class OBDSession: ObservableObject {
         case "soc": return preciseBMS ? 8 : (charging ? 10 : 25)
         case "batTemp": return preciseBMS ? 8 : (charging ? 20 : 60)
         case "rpm", "torque": return 4
-        case "outT": return tempVisible ? 8 : 90      // Außentemperatur ändert sich langsam: nur einmal pro Minute
+        case "outT": return tempVisible ? 8 : 120     // ändert sich langsam; gleicher Takt wie die e710-Werte (weniger Protokollwechsel)
         default: return p.every
         }
     }
@@ -669,7 +700,7 @@ final class OBDSession: ObservableObject {
 
     private func run() async {
         do {
-            status = "Initialisiere Adapter …"
+            setStatus("Initialisiere Adapter …")
             for c in ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1"] {
                 let r = try await send(c, timeout: c == "ATZ" ? 6 : 3)
                 log("\(c) → \(r.replacingOccurrences(of: "\r", with: " ").trimmingCharacters(in: .whitespacesAndNewlines))")
@@ -717,7 +748,8 @@ final class OBDSession: ObservableObject {
                         odoFails += 1
                         if odoFails >= 4 { odoFails = 0; odoRetryAt = Date().addingTimeInterval(600) }   // nicht verfügbar → selten erneut versuchen
                     } else if p.optional {
-                        let nb = min(max(1, 256 / p.every), max(1, (backoff[p.key] ?? 0) * 2))
+                        let cap = p.key == "outT" ? 3 : max(1, 256 / p.every)
+                        let nb = min(cap, max(1, (backoff[p.key] ?? 0) * 2))
                         backoff[p.key] = nb; skip[p.key] = nb
                     }
                 }
@@ -732,18 +764,25 @@ final class OBDSession: ObservableObject {
                         cellNext = (cellNext + 1) % 96
                     }
                 }
-                if got > 0 { status = "Verbunden: \(link.deviceName) ✓"; idle = 0; quietSince = nil }
+                if got > 0 {
+                    setStatus("Verbunden: \(link.deviceName) ✓")
+                    idle = 0; quietSince = nil
+                }
                 else {
                     idle += 1
                     if quietSince == nil { quietSince = Date() }
-                    if sleepMode != 2, let q = quietSince, Date().timeIntervalSince(q) > 90 {
-                        sleeping = true; status = "Auto schläft – Abfrage pausiert"
+                    if sleepMode != 2, !dtcJob, !scanBusy, let q = quietSince, Date().timeIntervalSince(q) > 90 {
+                        // Ergebnisse sofort speichern und senden, nicht erst beim nächsten Aufwachen
+                        if cur.km > 0 { finishTrip() }
+                        if curCharge != nil { finishCharge() }
+                        sleeping = true; setStatus("Auto schläft – Abfrage pausiert")
+                        defer { sleeping = false }          // auch bei Abbruch oder Fehler während des Schlafens
                         let woke = try await sleepUntilWake()
-                        sleeping = false; quietSince = nil; idle = 0; skip = [:]
-                        if woke { status = "Verbunden: \(link.deviceName) ✓" }
+                        quietSince = nil; idle = 0; skip = [:]
+                        if woke { setStatus("Verbunden: \(link.deviceName) ✓") }
                         continue
                     }
-                    status = "Verbunden – Auto antwortet nicht (Zündung/Ready?)"
+                    setStatus("Verbunden – Auto antwortet nicht (Zündung/Ready?)")
                     try? await Task.sleep(nanoseconds: UInt64(min(idle, 5)) * 1_000_000_000)   // Auto schläft: seltener nachfragen
                 }
             }
@@ -751,7 +790,7 @@ final class OBDSession: ObservableObject {
             // Adapter weg – BLELink verbindet automatisch neu und startet die Schleife erneut
         } catch {
             log("Fehler: \(error)")
-            status = "Adapter antwortet nicht – neuer Start …"
+            setStatus("Adapter antwortet nicht – neuer Start …")
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             if link.state == .ready { startLoop() }
         }
@@ -760,32 +799,27 @@ final class OBDSession: ObservableObject {
 
 
 // MARK: Home Assistant (optional, nur wenn eine Webhook-URL eingetragen ist)
+/// Hält die App kurz wach, damit ein Senden im Hintergrund noch fertig wird
+@MainActor
+private final class HABackgroundTask {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init() { id = UIApplication.shared.beginBackgroundTask(withName: "ha") { [weak self] in MainActor.assumeIsolated { self?.end() } } }
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id); id = .invalid
+    }
+}
+
+/// Gesendet werden nur Ergebnisse beendeter Fahrten und Ladevorgänge (keine Live-Werte)
 extension OBDSession {
     static let haURLKey = "id7haurl"
-    static let haLiveKey = "id7halive"
-    /// Kleinste Zellspannung bis größte, in mV (nur wenn praktisch alle Zellen bekannt sind)
-    var cellDeltaMv: Double? {
-        let c = cells.compactMap { $0 }
-        guard c.count >= 90, let lo = c.min(), let hi = c.max() else { return nil }
-        return ((hi - lo) * 1000).rounded()
-    }
+    private static let haQueueKey = "id7haqueue"
     var haURL: URL? {
         let t = (UserDefaults.standard.string(forKey: Self.haURLKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, let u = URL(string: t), let sc = u.scheme?.lowercased(), sc == "https" || sc == "http" else { return nil }
         return u
     }
     func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
-    /// Alle 30 s ein Live-Schnappschuss, solange verbunden und Ladestand bekannt
-    func haTick() {
-        guard haURL != nil, UserDefaults.standard.object(forKey: Self.haLiveKey) as? Bool ?? true,
-              link.state == .ready, saveCount % 30 == 0, let s = soc else { return }
-        var d: [String: Any] = ["type": "live", "soc": r1(s)]
-        if let p = power { d["power"] = r1(p) }
-        if let t = batTemp { d["batTemp"] = r1(t) }
-        if let r = rangeKm { d["range"] = Int(r.rounded()) }
-        if let f = fastChargeEstimate { d["fastKw"] = f }
-        postToHA(d)
-    }
     func sendTripToHA(_ t: TripRecord) {
         guard haURL != nil else { return }
         var d: [String: Any] = ["type": "trip", "start": ISO8601DateFormatter().string(from: t.start),
@@ -794,27 +828,51 @@ extension OBDSession {
         if let r = t.regenShare { d["regenPct"] = Int((r * 100).rounded()) }
         if let e = t.effAvg { d["effPct"] = e }
         if let a = t.avgSpeed { d["avgSpeed"] = Int(a.rounded()) }
-        postToHA(d)
+        queueForHA(d)
     }
-    /// „Test senden“ im Adapter-Tab
+    /// „Verbindung testen“ im Adapter-Tab: ohne Fahrzeugdaten, wird nicht vorgemerkt
     func testHA() {
-        var d: [String: Any] = ["type": "live"]
-        if let s = soc { d["soc"] = r1(s) }
-        if let t = batTemp { d["batTemp"] = r1(t) }
-        if let p = power { d["power"] = r1(p) }
-        if haURL == nil { haStatus = "Keine gültige URL eingetragen"; return }
-        if d.count == 1 { haStatus = "Noch keine Werte vom Auto – erst verbinden"; return }
-        postToHA(d)
+        guard haURL != nil else { haStatus = "Keine gültige URL eingetragen"; return }
+        let d = ["type": "test", "time": ISO8601DateFormatter().string(from: Date())]
+        if let body = try? JSONSerialization.data(withJSONObject: d) { postToHA(body, queued: false) }
     }
-    func postToHA(_ d: [String: Any]) {
-        guard let url = haURL, let body = try? JSONSerialization.data(withJSONObject: d) else { return }
+
+    /// Noch nicht bestätigte Ergebnisse (höchstens 20), bleiben bis zu einer 2xx-Antwort gespeichert
+    private var haQueue: [Data] {
+        get { UserDefaults.standard.array(forKey: Self.haQueueKey) as? [Data] ?? [] }
+        set { UserDefaults.standard.set(Array(newValue.suffix(20)), forKey: Self.haQueueKey) }
+    }
+    func queueForHA(_ d: [String: Any]) {
+        guard haURL != nil, let body = try? JSONSerialization.data(withJSONObject: d) else { return }
+        haQueue.append(body)
+        postToHA(body, queued: true)
+    }
+    func retryPendingHA() {
+        for body in haQueue { postToHA(body, queued: true, isRetry: true) }
+    }
+    private func postToHA(_ body: Data, queued: Bool, isRetry: Bool = false) {
+        guard let url = haURL else { return }
+        if queued { guard haInFlight.insert(body).inserted else { return } }     // nie doppelt gleichzeitig
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = body
+        let bg = HABackgroundTask()
         URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
-            let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-            let msg = ok ? "Gesendet \(f.string(from: Date())) ✓" : "Fehler \(f.string(from: Date())): " + (err?.localizedDescription ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")
-            DispatchQueue.main.async { self?.haStatus = msg }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let ok = (200..<300).contains(code)
+            let error = err?.localizedDescription ?? "HTTP \(code)"
+            Task { @MainActor [weak self] in
+                self?.finishedHA(body, queued: queued, isRetry: isRetry, error: ok ? nil : error)
+                bg.end()
+            }
         }.resume()
+    }
+    private func finishedHA(_ body: Data, queued: Bool, isRetry: Bool, error: String?) {
+        if queued {
+            haInFlight.remove(body)
+            if error == nil { haQueue.removeAll { $0 == body } }
+        }
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        haStatus = error.map { "Fehler \(f.string(from: Date())): " + $0 } ?? "Gesendet \(f.string(from: Date())) ✓"
+        if error == nil && !isRetry { retryPendingHA() }         // Verbindung steht: Liegengebliebenes nachholen
     }
 }

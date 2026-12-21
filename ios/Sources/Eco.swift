@@ -4,7 +4,6 @@ import Foundation
 /// werden per gewichteter Kleinste-Quadrate-Anpassung aus gleichmäßigen Fahrphasen gelernt.
 enum Road: String, CaseIterable {
     case stadt, land, bahn
-    var name: String { switch self { case .stadt: return "Stadt"; case .land: return "Landstraße"; case .bahn: return "Autobahn" } }
     var range: ClosedRange<Int> { switch self { case .stadt: return 30...50; case .land: return 60...100; case .bahn: return 100...150 } }
 }
 
@@ -46,18 +45,6 @@ struct EcoModel: Codable {
             if a1.isFinite && c1.isFinite { a = min(0.2, max(0.02, a1)); c = min(3e-5, max(2e-6, c1)) }
         }
         return (a, c, paux.map { max(0, $0) } ?? Self.priorP)
-    }
-
-    /// Verbrauch in kWh/100 km bei Tempo v
-    func cost(_ v: Double) -> Double { let m = coeffs; return 100 * (m.a * v + m.c * v * v * v + m.p) / v }
-
-    /// Bestes Tempo innerhalb des Straßentyps und Effizienz (in %) des aktuellen Tempos
-    func info(road: Road, speed: Double?) -> (vopt: Int, eff: Int?) {
-        var best = road.range.lowerBound, bc = Double.infinity
-        for x in road.range { let c = cost(Double(x)); if c < bc { bc = c; best = x } }
-        var eff: Int? = nil
-        if let v = speed, v >= 20 { eff = min(100, Int((bc / cost(v) * 100).rounded())) }
-        return (best, eff)
     }
 }
 
@@ -133,7 +120,6 @@ extension EcoModel {
             func r5(_ x: Double) -> Int { max(5, Int((x / 5).rounded(.up)) * 5) }
             if v > Double(green.upperBound) + 1 { hint = .slower(r5(v - Double(green.upperBound))) }
             else if v < Double(green.lowerBound) - 1 && eff(v) < 92 && road != .stadt { hint = .faster(r5(Double(green.lowerBound) - v)) }   // nur bei schlechter Effizienz, nie in der Stadt / im Stau
-            else if v < Double(green.lowerBound) - 1 { hint = .ok }
             else { hint = .ok }
         }
         return EcoState(vopt: best, eff: effNow, green: green, yellow: yellow, costOpt: bc, costNow: costNow, hint: hint)

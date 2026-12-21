@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Combine
 
 // MARK: - Daten
 
@@ -91,7 +92,6 @@ struct TripStats {
     private(set) var avgCons: Double?
     private(set) var regenShare: Double?
     private(set) var effAvg: Double?
-    private(set) var avgSpeed: Double?
     private(set) var best: TripRecord?
     private(set) var worst: TripRecord?
     private(set) var longest: TripRecord?
@@ -111,8 +111,6 @@ struct TripStats {
         if gross > 0.2 { regenShare = min(1, max(0, regenKWh / gross)) }
         let effN = ts.reduce(0) { $0 + $1.effN }
         if effN > 10 { effAvg = ts.reduce(0) { $0 + $1.effSum } / Double(effN) }
-        let mov = ts.reduce(0) { $0 + $1.movingSec }
-        if mov > 30 { avgSpeed = km / mov * 3600 }
 
         let long = ts.filter { $0.km >= 5 && $0.avgCons != nil }
         best = long.min { ($0.avgCons ?? 0) < ($1.avgCons ?? 0) }
@@ -333,23 +331,44 @@ struct TripBarChart: View {
     }
 }
 
+/// Laufende Fahrt: nur dieser Abschnitt folgt den Live-Werten
+private struct LiveTripSection: View {
+    @EnvironmentObject var obd: OBDSession
+    var body: some View {
+        if obd.tripKm >= 0.1 {
+            Section("Laufende Fahrt") {
+                HStack {
+                    statTile(fmt(obd.tripKm, 1), "km"); statTile(fmt(obd.tripAvg, 1), "kWh/100 km"); statTile(fmt(obd.tripKWh, 1), "kWh gesamt")
+                }
+                Button("Fahrt beenden und speichern") { obd.finishTrip() }
+            }
+        }
+    }
+}
+
 // MARK: - Fahrtenübersicht
 
 struct TripsView: View {
-    @EnvironmentObject var obd: OBDSession
+    // bewusst ohne @ObservedObject: die Auswertung soll nicht bei jedem Messwert neu rechnen
+    let obd: OBDSession
     @ObservedObject var store: TripStore
+    @State private var liveEnergy: Double?
+    @State private var liveSoc: Double?
+    @State private var learned = 0
     @State private var confirmClear = false
     @State private var selected: UUID?
     @AppStorage("tripRange") private var range: TripRange = .d30
 
     private let kpiColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
 
+    init(obd: OBDSession, store: TripStore) { self.obd = obd; self.store = store }
+
     var body: some View {
         NavigationStack {
             let rangeTrips = store.filtered(range)
             let st = TripStats(rangeTrips)
             let allAvg = TripStats(store.trips).avgCons
-            let cap = TripStats.usableCapacity(live: obd.energyKWh, soc: obd.soc, trips: store.trips)
+            let cap = TripStats.usableCapacity(live: liveEnergy, soc: liveSoc, trips: store.trips)
             #if DEBUG
             let skip: Int = { let a = ProcessInfo.processInfo.arguments; if let i = a.firstIndex(of: "-skip"), i + 1 < a.count { return Int(a[i + 1]) ?? 0 }; return 0 }()
             #else
@@ -364,15 +383,8 @@ struct TripsView: View {
                     .pickerStyle(.segmented)
                 }
               }
+              LiveTripSection()
               if skip < 2 { kpiSection(st, allAvg, cap) }
-                if obd.tripKm >= 0.1 {
-                    Section("Laufende Fahrt") {
-                        HStack {
-                            statTile(fmt(obd.tripKm, 1), "km"); statTile(fmt(obd.tripAvg, 1), "kWh/100 km"); statTile(fmt(obd.tripKWh, 1), "kWh")
-                        }
-                        Button("Fahrt beenden und speichern") { obd.finishTrip() }
-                    }
-                }
               if skip < 3 { chartSection(rangeTrips, st.avgCons) }
               if skip < 4 {
                 if st.n >= 1 { recordsSection(st) }
@@ -391,6 +403,8 @@ struct TripsView: View {
                 }
             }
             .navigationTitle("Fahrten")
+            .onAppear { liveEnergy = obd.energyKWh; liveSoc = obd.soc }
+            .onReceive(obd.$chargeLearner.map(\.points).removeDuplicates()) { learned = $0 }
             .navigationDestination(for: UUID.self) { id in
                 if let t = store.trips.first(where: { $0.id == id }) {
                     TripDetailView(t: t, avg: TripStats(store.filtered(range)).avgCons ?? allAvg)
@@ -558,6 +572,7 @@ struct TripsView: View {
     @ViewBuilder
     private func chargeSection() -> some View {
         let pts: [ChargeLearner.Bin] = obd.chargeLearner.bins.sorted { $0.key < $1.key }.map { $0.value }.filter { $0.n >= 10 }
+        let _ = learned          // neu zeichnen, sobald ein Lernpunkt dazukommt (obd wird hier nicht beobachtet)
         if !pts.isEmpty {
             Section("Schnellladen – gelernt") {
                 GeometryReader { g in
@@ -617,7 +632,7 @@ struct TripsView: View {
                             }
                             Text(["\(fmt(t.km, 1)) km", tripDur(t.duration), t.avgSpeed.map { "Ø \(fmt($0, 0)) km/h" }, "max \(fmt(t.maxSpeed, 0))", t.avgOutside.map { "\(fmt($0, 0)) °C" }].compactMap { $0 }.joined(separator: " · "))
                                 .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                            Text(["\(fmt(t.socStart, 0)) → \(fmt(t.socEnd, 0)) %", "\(fmt(t.kWh, 1)) kWh", t.regenKWh >= 0.05 ? "Rekup. \(fmt(t.regenKWh, 1)) kWh" : nil, t.effAvg.map { "Effizienz \($0) %" }].compactMap { $0 }.joined(separator: " · "))
+                            Text(["\(fmt(t.socStart, 0)) → \(fmt(t.socEnd, 0)) %", "\(fmt(t.kWh, 1)) kWh gesamt", t.regenKWh >= 0.05 ? "Rekup. \(fmt(t.regenKWh, 1)) kWh" : nil, t.effAvg.map { "Effizienz \($0) %" }].compactMap { $0 }.joined(separator: " · "))
                                 .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Combine
 
 // MARK: - Datenmodell
 
@@ -14,14 +15,13 @@ struct ChargeRecord: Codable, Identifiable, Equatable {
     var peakKW = 0.0
     var tempStart: Double?
     var tempMax: Double?
-    var curve: [[Double]]?     // [Ladestand %, kW] etwa alle 10 s
+    var curve: [[Double]]?     // [Ladestand %, kW] etwa alle 10 s, bei sehr langen Ladungen seltener
 
     static let dcThreshold = 16.0
     var isDC: Bool { peakKW >= Self.dcThreshold }
     var typeName: String { isDC ? "DC" : "AC" }
     var duration: TimeInterval { end.timeIntervalSince(start) }
     var avgKW: Double? { duration > 60 ? kWh / (duration / 3600) : nil }
-    var socGain: Double? { if let a = socStart, let b = socEnd { return b - a } else { return nil } }
 }
 
 extension Color {
@@ -111,6 +111,7 @@ extension OBDSession {
         }
         chargeOfflineSince = nil
         if charging, let p = power {
+            if curCharge == nil { chargeSampleInterval = 10 }
             var c = curCharge ?? ChargeRecord(start: now, end: now, socStart: soc, tempStart: batTemp)
             let kw = -p
             c.kWh += kw * dt / 3600
@@ -118,14 +119,18 @@ extension OBDSession {
             c.end = now
             if let s = soc { c.socEnd = s }
             if let t = batTemp { c.tempMax = max(c.tempMax ?? t, t) }
-            if now.timeIntervalSince(lastChargeSample) >= 10, let s = soc {
+            if now.timeIntervalSince(lastChargeSample) >= chargeSampleInterval, let s = soc {
                 lastChargeSample = now
                 var cv = c.curve ?? []
-                if cv.count < 720 { cv.append([(s * 10).rounded() / 10, (kw * 10).rounded() / 10]) }
+                if cv.count >= 720 {       // voll (2 h): jeden zweiten Punkt behalten, ab jetzt halb so oft messen
+                    cv = stride(from: 0, to: cv.count, by: 2).map { cv[$0] }
+                    chargeSampleInterval *= 2
+                }
+                cv.append([(s * 10).rounded() / 10, (kw * 10).rounded() / 10])
                 c.curve = cv
             }
             curCharge = c
-            if Int(now.timeIntervalSince1970) % 10 == 0 { saveCharge() }
+            if tickCount % 10 == 0 { saveCharge() }
         } else if let c = curCharge, now.timeIntervalSince(c.end) > 120 {
             finishCharge()
         }
@@ -149,7 +154,7 @@ extension OBDSession {
         if let a = c.avgKW { d["avgKw"] = r1(a) }
         if let s = c.socStart { d["socStart"] = r1(s) }
         if let s = c.socEnd { d["socEnd"] = r1(s) }
-        postToHA(d)
+        queueForHA(d)
     }
 }
 
@@ -194,16 +199,17 @@ extension ChargeStore {
 
 /// Tab „Fahrten“: oben Umschalter Fahrten | Laden
 struct DriveLogView: View {
-    @EnvironmentObject var obd: OBDSession
+    let obd: OBDSession                  // ohne Beobachtung, siehe TripsView
+    init(obd: OBDSession) { self.obd = obd }
     @AppStorage("id7logseg") private var seg = 0
     @ViewBuilder private var content: some View {
         #if DEBUG
         if seg >= 2 {
             let all = ChargeStore.demoCharges()
             NavigationStack { ChargeDetailView(c: (seg == 2 ? all.first(where: { $0.isDC }) : all.first(where: { !$0.isDC })) ?? all[0]) }
-        } else if seg == 0 { TripsView(store: obd.trips) } else { ChargesView(store: obd.charges) }
+        } else if seg == 0 { TripsView(obd: obd, store: obd.trips) } else { ChargesView(obd: obd, store: obd.charges) }
         #else
-        if seg == 0 { TripsView(store: obd.trips) } else { ChargesView(store: obd.charges) }
+        if seg == 0 { TripsView(obd: obd, store: obd.trips) } else { ChargesView(obd: obd, store: obd.charges) }
         #endif
     }
     var body: some View {
@@ -216,8 +222,9 @@ struct DriveLogView: View {
 }
 
 struct ChargesView: View {
-    @EnvironmentObject var obd: OBDSession
+    let obd: OBDSession
     @ObservedObject var store: ChargeStore
+    @State private var liveCharging = false
     @AppStorage("tripRange") private var range: TripRange = .d30
     @State private var kind = 0               // 0 alle, 1 AC, 2 DC
     @State private var selected: UUID?
@@ -237,8 +244,8 @@ struct ChargesView: View {
                     Picker("Zeitraum", selection: $range) { ForEach(TripRange.allCases) { r in Text(r.rawValue).tag(r) } }.pickerStyle(.segmented)
                     Picker("Art", selection: $kind) { Text("Alle").tag(0); Text("AC").tag(1); Text("DC").tag(2) }.pickerStyle(.segmented)
                 }
-                if let c = obd.curCharge { liveSection(c) }
-                if inRange.isEmpty && obd.curCharge == nil {
+                if liveCharging { LiveChargeSection() }
+                if inRange.isEmpty && !liveCharging {
                     Section { Text("Noch kein Ladevorgang aufgezeichnet. Die App erfasst jedes Laden, solange sie mit dem Adapter verbunden ist (Laden = Auto steht, Leistung negativ). AC oder DC wird aus der Spitzenleistung erkannt: bis 11 kW AC, darüber DC.").font(.footnote).foregroundStyle(.secondary) }
                 } else if !inRange.isEmpty {
                     kpiSection(st)
@@ -252,25 +259,12 @@ struct ChargesView: View {
                 }
             }
             .navigationTitle("Laden")
+            .onReceive(obd.$curCharge.map { $0 != nil }.removeDuplicates()) { liveCharging = $0 }
             .navigationDestination(for: UUID.self) { id in
                 if let c = store.charges.first(where: { $0.id == id }) { ChargeDetailView(c: c) } else { Text("Ladevorgang nicht gefunden.") }
             }
             .confirmationDialog("Alle Ladevorgänge löschen?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Löschen", role: .destructive) { store.removeAll() }
-            }
-        }
-    }
-
-    private func liveSection(_ c: ChargeRecord) -> some View {
-        Section("Lädt gerade") {
-            HStack {
-                Image(systemName: c.isDC ? "bolt.fill" : "powerplug.fill").foregroundStyle(kindColor(c.isDC)).font(.title2)
-                VStack(alignment: .leading) {
-                    Text("\(c.typeName) · \(fmt(c.kWh, 1)) kWh").font(.title3.weight(.semibold).monospacedDigit())
-                    Text("\(dur(c.duration)) · Spitze \(fmt(c.peakKW, 1)) kW\(c.peakKW < ChargeRecord.dcThreshold ? " (Art vorläufig)" : "")").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text("\(fmt(c.socStart, 0)) → \(fmt(c.socEnd, 0)) %").font(.headline.monospacedDigit())
             }
         }
     }
@@ -364,6 +358,27 @@ struct ChargesView: View {
     }
 }
 
+/// Laufender Ladevorgang: nur dieser Abschnitt folgt den Live-Werten
+private struct LiveChargeSection: View {
+    @EnvironmentObject var obd: OBDSession
+    private func dur(_ s: TimeInterval) -> String { let m = Int(s / 60); return m >= 60 ? "\(m / 60) h \(m % 60) min" : "\(m) min" }
+    var body: some View {
+        if let c = obd.curCharge {
+            Section("Lädt gerade") {
+                HStack {
+                    Image(systemName: c.isDC ? "bolt.fill" : "powerplug.fill").foregroundStyle(c.isDC ? Color.chargeDC : Color.chargeAC).font(.title2)
+                    VStack(alignment: .leading) {
+                        Text("\(c.typeName) · \(fmt(c.kWh, 1)) kWh").font(.title3.weight(.semibold).monospacedDigit())
+                        Text("\(dur(c.duration)) · Spitze \(fmt(c.peakKW, 1)) kW\(c.peakKW < ChargeRecord.dcThreshold ? " (Art vorläufig)" : "")").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text("\(fmt(c.socStart, 0)) → \(fmt(c.socEnd, 0)) %").font(.headline.monospacedDigit())
+                }
+            }
+        }
+    }
+}
+
 struct ChargeBarChart: View {
     let items: [ChargeRecord]          // alt → neu
     @Binding var selected: UUID?
@@ -374,7 +389,7 @@ struct ChargeBarChart: View {
         let ticks = Array(stride(from: 0.0, through: top, by: step))
         VStack(spacing: 2) {
             GeometryReader { g in
-                let w = g.size.width - 34, h = g.size.height
+                let w = max(10, g.size.width - 34), h = max(10, g.size.height)
                 ZStack(alignment: .topLeading) {
                     ForEach(ticks, id: \.self) { v in
                         let y = h * CGFloat(1 - v / top)
@@ -394,7 +409,7 @@ struct ChargeBarChart: View {
                 }
             }.frame(height: 140)
             GeometryReader { g in
-                let w = g.size.width - 34
+                let w = max(10, g.size.width - 34)
                 let n = max(1, items.count)
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, c in
@@ -444,7 +459,7 @@ struct ChargeDetailView: View {
             if let cv = c.curve, cv.count >= 2 {
                 Section("Ladekurve (kW über Ladestand)") {
                     ChargeCurveView(points: cv, color: col).frame(height: 190).padding(.vertical, 4)
-                    Text("Gemessen etwa alle 10 Sekunden.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Gemessen etwa alle 10 Sekunden, bei sehr langen Ladungen seltener.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -463,7 +478,7 @@ struct ChargeCurveView: View {
         let step = top > 100 ? 50.0 : (top > 40 ? 20.0 : 5.0)
         let ticks = Array(stride(from: 0.0, through: top, by: step))
         GeometryReader { g in
-            let w = g.size.width - 34, h = g.size.height - 18
+            let w = max(10, g.size.width - 34), h = max(10, g.size.height - 18)
             let span = max(1, x1 - x0)
             let pts = points.map { CGPoint(x: w * CGFloat(($0[0] - x0) / span), y: h * CGFloat(1 - min($0[1], top) / top)) }
             ZStack(alignment: .topLeading) {

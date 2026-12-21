@@ -15,6 +15,9 @@ targets:
         UILaunchScreen: {}
         NSBluetoothAlwaysUsageDescription: Verbindung zum OBD-Adapter im Auto, um Fahrzeugdaten anzuzeigen.
         NSLocationWhenInUseUsageDescription: "Optional: erkennt Stadt, Landstraße oder Autobahn für das Eco-Tempo – nur wenn im Adapter-Tab eingeschaltet."
+        NSLocalNetworkUsageDescription: "Optional: sendet Fahrt- und Ladeergebnisse an deinen Home-Assistant-Server im Heimnetz."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         UIBackgroundModes: [bluetooth-central]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     settings:

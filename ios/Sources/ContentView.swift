@@ -12,7 +12,8 @@ final class NightMode: ObservableObject {
 }
 
 struct ContentView: View {
-    @EnvironmentObject var obd: OBDSession
+    let obd: OBDSession                  // ohne Beobachtung: sonst würde bei jedem Messwert die ganze TabView neu berechnet
+    init(obd: OBDSession) { self.obd = obd }
     @StateObject private var night = NightMode()
     @AppStorage("id7night") private var nightSetting = 0      // 0 Auto, 1 Aus, 2 An
     #if DEBUG
@@ -32,19 +33,26 @@ struct ContentView: View {
         TabView(selection: $tab) {
             DashboardView(tab: $tab, batSeg: $batSeg).tabItem { Label("Anzeige", systemImage: "gauge.with.dots.needle.67percent") }.tag(0)
             BatteryView(seg: $batSeg).tabItem { Label("Batterie", systemImage: "battery.100") }.tag(1)
-            DriveLogView().tabItem { Label("Fahrten", systemImage: "road.lanes") }.tag(5)
+            DriveLogView(obd: obd).tabItem { Label("Fahrten", systemImage: "road.lanes") }.tag(5)
             DTCView().tabItem { Label("Fehler", systemImage: "exclamationmark.triangle") }.tag(3)
-            ConnectionView().tabItem { Label("Adapter", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
+            ConnectionView(obd: obd).tabItem { Label("Adapter", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
         }
         .onChange(of: tab) { _, _ in updateVisible() }
         .onChange(of: batSeg) { _, _ in updateVisible() }
-        .alert("Ladestand niedrig", isPresented: $obd.askChargeApp) {
-            Button("Lade-App öffnen") { obd.openChargeApp() }
-            Button("Nicht jetzt", role: .cancel) {}
-        } message: { Text("Spitzenlader öffnen und Ladestationen anzeigen?") }
+        .modifier(LowSocAlert())
         .opacity(dim ? 0.68 : 1)
         .background(Color.black.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.4), value: dim)
+    }
+}
+
+private struct LowSocAlert: ViewModifier {
+    @EnvironmentObject var obd: OBDSession
+    func body(content: Content) -> some View {
+        content.alert("Ladestand niedrig", isPresented: $obd.askChargeApp) {
+            Button("Lade-App öffnen") { obd.openChargeApp() }
+            Button("Nicht jetzt", role: .cancel) {}
+        } message: { Text("Spitzenlader öffnen und Ladestationen anzeigen?") }
     }
 }
 
@@ -57,12 +65,10 @@ enum VW {
     static let batteryShort = "Batterie"
     static let energy = "Energieinhalt"
     static let temp = "Batterietemperatur"
-    static let tempShort = "Batt.-Temp."
     static let power = "Leistung"
     static let regen = "Rekuperation"
     static let charging = "Ladeleistung"
     static let chargingIdle = "Ladevorgang aktiv"
-    static let chargingIdleShort = "Lädt"
     static let maxCharge = "max. Ladeleistung ≈"
     static let consumption = "Verbrauch"
     static let efficiency = "Effizienz"
@@ -102,9 +108,10 @@ struct BigValue: View {
     let text: String
     var color: Color = .white
     var size: CGFloat = 50
+    private var empty: Bool { text.hasPrefix("–") }     // auch „– %“ und „– km“
     var body: some View {
-        Text(text).font(.system(size: text == "–" ? size * 0.55 : size, weight: .bold, design: .rounded)).monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(text == "–" ? Color.white.opacity(0.3) : color)
+        Text(text).font(.system(size: empty ? size * 0.55 : size, weight: .bold, design: .rounded)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(empty ? Color.white.opacity(0.3) : color)
     }
 }
 
@@ -413,7 +420,7 @@ struct EcoCard: View {
         let regen = (now ?? 0) < 0
         let nowS = now == nil ? "–" : regen ? "Rekup." : fmt(now, 1)
         let avgS = fmt(obd.tripAvg, 1)
-        let extra = obd.ecoExtraKm.map { " · +\($0) km" } ?? ""
+        let extra = obd.ecoExtraKm(st).map { " · +\($0) km" } ?? ""
         func col(_ cap: String, _ v: String, _ c: Color = .white) -> some View {
             VStack(spacing: 0) {
                 Text(cap).font(.caption2.weight(.semibold)).foregroundStyle(Color.white.opacity(0.55))
@@ -431,7 +438,7 @@ struct EcoCard: View {
         }
         .foregroundStyle(Color.white.opacity(0.9))
         .contentShape(Rectangle())
-        .onLongPressGesture { obd.resetTrip() }
+        .onLongPressGesture { UINotificationFeedbackGenerator().notificationOccurred(.success); obd.resetTrip() }
     }
 }
 
@@ -463,14 +470,21 @@ struct DashboardView: View {
         }
     }
 
+    /// Nur im Schlafmodus: sofort wieder abfragen
+    @ViewBuilder private var wakeButton: some View {
+        if obd.sleeping { Button("Wecken") { obd.wake() }.font(.caption.weight(.semibold)).buttonStyle(.bordered).controlSize(.mini).fixedSize() }
+    }
+
     private var header: some View {
         HStack(spacing: 6) {
             Circle().fill(statusDot).frame(width: 8, height: 8)
             Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
             lowBadge
             Spacer()
+            wakeButton
             outsideChip
-            Button { focus.toggle() } label: { Image(systemName: focus ? "square.grid.2x2" : "scope").font(.title3) }
+            Button { focus.toggle() } label: { Image(systemName: focus ? "square.grid.2x2" : "scope").font(.title3).frame(minWidth: 40, minHeight: 32).contentShape(Rectangle()) }
+                .accessibilityLabel(focus ? "Alle Kacheln" : "Fokus-Modus")
         }
     }
 
@@ -546,6 +560,7 @@ struct DashboardView: View {
             HStack(spacing: 8) {
                 menu
                 Circle().fill(statusDot).frame(width: 8, height: 8)
+                wakeButton
                 lowBadge
                 outsideChip
             }
@@ -576,6 +591,7 @@ struct DashboardView: View {
                 menu
                 Circle().fill(statusDot).frame(width: 8, height: 8)
                 Text(obd.status).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                wakeButton
                 lowBadge
                 outsideChip
             }
@@ -698,21 +714,35 @@ struct CellsView: View {
 
 // MARK: Adapter / Protokoll
 
-struct ConnectionView: View {
+/// Nur diese Zeilen folgen den Live-Werten
+private struct AdapterLiveRows: View {
     @EnvironmentObject var obd: OBDSession
+    var body: some View {
+        LabeledContent("Datenrate", value: obd.linkStats)
+        LabeledContent("Kilometerstand", value: obd.odometer.map { "\(fmt($0, 0)) km (OBD)" } ?? "noch nicht gelesen")
+        if obd.sleeping { Button("Auto schläft – jetzt abfragen") { obd.wake() } }
+    }
+}
 
-    var body: some View { InnerBody(link: obd.link, loc: obd.locator) }
+private struct HAStatusRow: View {
+    @EnvironmentObject var obd: OBDSession
+    var body: some View { LabeledContent("Status", value: obd.haStatus) }
+}
+
+struct ConnectionView: View {
+    let obd: OBDSession                  // ohne Beobachtung, Live-Zeilen siehe oben
+
+    var body: some View { InnerBody(obd: obd, link: obd.link, loc: obd.locator) }
 
     struct InnerBody: View {
+        let obd: OBDSession
         @ObservedObject var link: BLELink
         @ObservedObject var loc: RoadLocator
-        @EnvironmentObject var obd: OBDSession
         @AppStorage("id7night") private var nightSetting = 0
         @AppStorage("id7focus") private var focusSetting = false
         @AppStorage("id7haurl") private var haURL = ""
         @AppStorage("id7sleep") private var sleepMode = 1
-    @AppStorage("id7bms") private var bmsMode = 0
-        @AppStorage("id7halive") private var haLive = true
+        @AppStorage("id7bms") private var bmsMode = 0
         @AppStorage("id7warn") private var warnOn = true
         @AppStorage("id7warn1") private var warn1 = 20
         @AppStorage("id7warn2") private var warn2 = 10
@@ -724,18 +754,9 @@ struct ConnectionView: View {
                     Section("Adapter") {
                         LabeledContent("Status", value: link.state.rawValue)
                         LabeledContent("Gemerkter Adapter", value: link.deviceName.isEmpty ? "keiner" : link.deviceName)
+                        AdapterLiveRows()
+                        if link.state != .ready { Button("Jetzt verbinden") { link.startAuto() } }
                         Button("Adapter neu suchen / wechseln") { link.forgetAndRescan() }
-                        Button("Jetzt verbinden") { link.startAuto() }
-                    }
-                    Section("Abfrage") {
-                        Picker("Akku-Spannung und -Temperatur", selection: $bmsMode) { Text("Sparsam").tag(0); Text("Genau").tag(1) }.pickerStyle(.segmented)
-                        Picker("Wenn das Auto schläft", selection: $sleepMode) {
-                            Text("Nur beim Öffnen prüfen").tag(0); Text("Alle 10 Min. prüfen").tag(1); Text("Immer abfragen").tag(2)
-                        }
-                        if obd.sleeping { Button("Jetzt abfragen") { obd.wake() } }
-                        LabeledContent("Datenrate", value: obd.linkStats)
-                        LabeledContent("Kilometerstand", value: obd.odometer.map { "\(fmt($0, 0)) km (OBD)" } ?? "noch nicht gelesen")
-                        Text("Sparsam fragt Spannung, Ladestand und Akkutemperatur seltener ab; die Leistung nutzt die zuletzt gemessene Spannung. Das macht Tempo, Leistung und Eco-Anzeige schneller und stabiler. Der Kilometerstand wird nur im Stand gelesen und gleicht die Strecke der Fahrten ab. Ist er am Auto nicht lesbar, rechnet die App weiter aus dem Tempo. Antwortet das Auto etwa 90 Sekunden nicht (abgestellt), pausiert die App die Abfrage – ständiges Anfragen hält Steuergeräte wach und kann die Alarmanlage auslösen. Beim Öffnen der App oder mit „Jetzt abfragen“ geht es sofort weiter.").font(.footnote)
                     }
                     if !link.found.isEmpty && link.deviceName.isEmpty {
                         Section("Gefundene Geräte") {
@@ -744,11 +765,8 @@ struct ConnectionView: View {
                             }
                         }
                     }
-                    Section("Labor") {
-                        NavigationLink("Wertesuche & Mitschnitt") { LabView() }
-                    }
-                    Section("Warnung") {
-                        Toggle("Warnung bei niedrigem Ladestand", isOn: $warnOn)
+                    Section {
+                        Toggle("Bei niedrigem Ladestand warnen", isOn: $warnOn)
                             .onChange(of: warnOn) { _, on in if on { OBDSession.requestNotificationPermission() } }
                         if warnOn {
                             Stepper("Erste Warnung bei \(warn1) %", value: $warn1, in: 5...50, step: 5)
@@ -758,39 +776,65 @@ struct ConnectionView: View {
                         if chargeAsk {
                             TextField("Link der Lade-App", text: $chargeLink).textInputAutocapitalization(.never).autocorrectionDisabled().font(.footnote.monospaced())
                             Button("Jetzt testen (öffnet die App)") { obd.openChargeApp() }
-                            Text("Spitzenlader hat keinen eigenen Link. Lege in der Kurzbefehle-App einen Kurzbefehl „Spitzenlader“ mit der Aktion „App öffnen“ an; der Standard-Link startet ihn. Ohne ihn öffnet sich Apple Karten mit Ladestationen. Es wird nichts an die Ziel-App übertragen.").font(.footnote)
                         }
-                        Text("Ein Hinweis erscheint auf der Anzeige und – wenn die App im Hintergrund ist – als Mitteilung (dafür Mitteilungen erlauben). Während des Ladens und kurz danach bleibt es still.").font(.footnote)
+                    } header: { Text("Warnung") } footer: {
+                        Text("Der Standard-Link startet den Kurzbefehl „Spitzenlader“ (Kurzbefehle-App, Aktion „App öffnen“). Ohne ihn öffnet sich Apple Karten mit Ladestationen. Im Hintergrund kommt die Warnung als Mitteilung.")
                     }
-                    Section("Home Assistant (optional)") {
-                        TextField("Webhook-URL", text: $haURL).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                        Toggle("Live-Werte alle 30 s senden", isOn: $haLive)
-                        LabeledContent("Status", value: obd.haStatus)
-                        Button("Test senden") { obd.testHA() }
-                        Text("Leer = es wird nichts gesendet. Gesendet werden nur Zahlenwerte aus dem Auto (Ladestand, Leistung, Akkutemperatur, Energieinhalt, Reichweite, geschätzte Ladeleistung, Zellspannungs-Differenz) und nach jeder Fahrt deren Summen (km, kWh, Verbrauch, Rekuperation, Tempo). Keine Positionsdaten.").font(.footnote)
-                    }
-                    Section("Darstellung") {
+                    Section {
                         Picker("Nachtmodus", selection: $nightSetting) { Text("Auto").tag(0); Text("Aus").tag(1); Text("An").tag(2) }.pickerStyle(.segmented)
-                        Toggle("Fokus-Modus (nur Tempo, Eco, Ladestand)", isOn: $focusSetting)
-                        Text("Auto dämpft die Anzeige, wenn die automatische Displayhelligkeit des iPhones niedrig ist (dunkle Umgebung). Der Fokus-Modus wirkt im Querformat; im Menü oben links umschaltbar.").font(.footnote)
+                        Toggle("Fokus-Modus (Tempo, Eco, Ladestand)", isOn: $focusSetting)
+                    } header: { Text("Darstellung") } footer: {
+                        Text("Nachtmodus „Auto“ dämpft die Anzeige, wenn das iPhone die Helligkeit in dunkler Umgebung absenkt.")
                     }
-                    Section("Straßentyp") {
-                        Toggle("Straßentyp per GPS (online, OpenStreetMap)", isOn: $loc.enabled)
+                    Section {
+                        Picker("Akkuwerte abfragen", selection: $bmsMode) { Text("Sparsam").tag(0); Text("Genau").tag(1) }.pickerStyle(.segmented)
+                        Picker("Wenn das Auto schläft", selection: $sleepMode) {
+                            Text("Nur beim Öffnen prüfen").tag(0); Text("Alle 10 Min. prüfen").tag(1); Text("Immer abfragen").tag(2)
+                        }
+                    } header: { Text("Abfrage") } footer: {
+                        Text("„Sparsam“ fragt Spannung und Akkutemperatur seltener ab, Tempo und Leistung bleiben so flüssig. Nach etwa 90 Sekunden ohne Antwort pausiert die Abfrage, damit die Steuergeräte schlafen können (Alarmanlage).")
+                    }
+                    Section {
+                        Toggle("Straßentyp per GPS", isOn: $loc.enabled)
                         LabeledContent("Status", value: loc.status)
                         Button("Kartencache löschen") { loc.clearCache() }
-                        Text("Aus: Erkennung nur über das Tempo. An (Standard): Nur während der Fahrt werden grobe Kachel-Koordinaten (~1 km) ohne Kennung an overpass-api.de gesendet; Ergebnisse bleiben auf dem Gerät. Der Server sieht dabei die IP-Adresse. Manuelle Auswahl hat immer Vorrang.").font(.footnote)
+                    } header: { Text("Straßentyp") } footer: {
+                        Text("An: Während der Fahrt gehen grobe Kachel-Koordinaten (~1 km) ohne Kennung an overpass-api.de (OpenStreetMap); der Server sieht die IP-Adresse. Aus: Erkennung nur über das Tempo.")
                     }
-                    Section("Protokoll") {
-                        ForEach(Array(obd.logLines.suffix(60).enumerated()), id: \.offset) { _, l in
-                            Text(l).font(.system(size: 11, design: .monospaced))
+                    Section {
+                        TextField("Webhook-URL", text: $haURL).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        if !haURL.isEmpty {
+                            HAStatusRow()
+                            Button("Verbindung testen") { obd.testHA() }
                         }
-                        Button("Protokoll kopieren") { UIPasteboard.general.string = obd.logLines.joined(separator: "\n") }
+                    } header: { Text("Home Assistant (optional)") } footer: {
+                        Text("Leer = es wird nichts gesendet. Gesendet wird nur die Zusammenfassung jeder beendeten Fahrt und jedes Ladevorgangs, keine Live-Werte und keine Positionsdaten. „Verbindung testen“ sendet keine Fahrzeugdaten.")
                     }
-                    Section { Text("Nur lesend: Es werden keine Werte ins Auto geschrieben und keine Fehler gelöscht.").font(.footnote) }
+                    Section {
+                        NavigationLink("Wertesuche & Mitschnitt") { LabView() }
+                        NavigationLink("Protokoll") { LogView() }
+                    } header: { Text("Diagnose") } footer: {
+                        Text("Nur lesend: Es werden keine Werte ins Auto geschrieben und keine Fehler gelöscht.")
+                    }
                 }
                 .navigationTitle("Adapter")
             }
         }
+    }
+}
+
+struct LogView: View {
+    @EnvironmentObject var obd: OBDSession
+    var body: some View {
+        List {
+            Section {
+                Button("Protokoll kopieren") { UIPasteboard.general.string = obd.logLines.joined(separator: "\n") }
+            }
+            ForEach(Array(obd.logLines.suffix(120).reversed().enumerated()), id: \.offset) { _, l in
+                Text(l).font(.system(size: 11, design: .monospaced))
+            }
+        }
+        .navigationTitle("Protokoll")
     }
 }
 
@@ -808,7 +852,7 @@ struct TempView: View {
     ]
 
     private func text(_ r: Row) -> String {
-        guard let v = obd.val(r.id, maxAge: 120) else { return "–" }
+        guard let v = r.id == "outT" ? obd.outsideTemp : obd.val(r.id, maxAge: 120) else { return "–" }
         if r.unit == "°C" && !(-60...200).contains(v) { return "–" }      // unplausibel
         return fmt(v, r.digits) + " " + r.unit
     }
@@ -824,7 +868,7 @@ struct TempView: View {
                             }
                         }
                     }
-                    Section { Text("Die Werte werden nur abgefragt, solange diese Seite offen ist. „–“ heißt: Das Steuergerät antwortet nicht oder der Wert ist am ID.7 nicht verfügbar.").font(.footnote) }
+                    Section { Text("Die Werte werden nur abgefragt, solange diese Seite offen ist (die Außentemperatur immer). Die Klimawerte kommen nur bei laufender Klimaanlage; die letzte Außentemperatur bleibt bis zu 6 Stunden stehen. „–“ heißt: Das Steuergerät antwortet nicht oder der Wert ist am ID.7 nicht verfügbar.").font(.footnote) }
                 }
             }
             .navigationTitle("Temperaturen")
@@ -883,8 +927,8 @@ struct LabView: View {
                     if obd.traceOn { obd.stopTrace() } else { obd.startTrace(group: tGroup, dids: dids, interval: interval) }
                 }
                 Text("Zeilen gespeichert: \(obd.traceCount)").font(.footnote.monospacedDigit())
-                if !obd.traceText.isEmpty {
-                    ShareLink("Mitschnitt teilen", item: obd.traceText)
+                if FileManager.default.fileExists(atPath: OBDSession.traceURL.path) {
+                    ShareLink("Mitschnitt teilen", item: OBDSession.traceURL)
                     Button("Mitschnitt löschen", role: .destructive) { obd.clearTrace() }
                 }
             }

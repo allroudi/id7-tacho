@@ -17,11 +17,11 @@ struct ID7TachoApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(obd: obd)
                 .environmentObject(obd)
                 .preferredColorScheme(.dark)
-                .onChange(of: scenePhase) { _, p in if p == .active { obd.wake() } }
-                .onAppear { notifDelegate.onTap = { if OBDSession.chargeAppEnabled { obd.askChargeApp = true } }; UNUserNotificationCenter.current().delegate = notifDelegate; UIApplication.shared.isIdleTimerDisabled = true;
+                .onChange(of: scenePhase) { _, p in if p == .active { obd.wake(); obd.retryPendingHA() } }
+                .onAppear { notifDelegate.onTap = { if OBDSession.chargeAppEnabled { obd.askChargeApp = true } }; UNUserNotificationCenter.current().delegate = notifDelegate; UIApplication.shared.isIdleTimerDisabled = true; obd.retryPendingHA();
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-landscape"), let sc = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                         sc.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
@@ -30,7 +30,7 @@ struct ID7TachoApp: App {
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-demo") { return }   // kein Berechtigungsdialog in Demo/Screenshots
                     #endif
-                    if !OBDSession.warnLevels().isEmpty { OBDSession.requestNotificationPermission() } }   // Display bleibt an (Halterung an der Scheibe)
+                    if !OBDSession.warnLevels().isEmpty { OBDSession.requestNotificationPermission() } }   // Display bleibt an (Halterung an der Scheibe), bis das Auto schläft
         }
     }
 }
