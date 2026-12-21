@@ -57,6 +57,7 @@ struct RoadDetector {
 
     mutating func tick(_ v: Double, dt: Double) {
         guard v > 0.5 else { return }
+        if ema == 0 { ema = v; vmax = v }     // Start mitten in der Fahrt: nicht erst eine Minute lang „Stadt“ annehmen
         ema += (v - ema) * min(1, dt / 60)
         vmax = v >= vmax ? v : vmax + (v - vmax) * min(1, dt / 90)
     }

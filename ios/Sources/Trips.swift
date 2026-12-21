@@ -403,6 +403,7 @@ struct TripsView: View {
                 }
             }
             .navigationTitle("Fahrten")
+            .navigationBarTitleDisplayMode(.inline)
             .onAppear { liveEnergy = obd.energyKWh; liveSoc = obd.soc }
             .onReceive(obd.$chargeLearner.map(\.points).removeDuplicates()) { learned = $0 }
             .navigationDestination(for: UUID.self) { id in

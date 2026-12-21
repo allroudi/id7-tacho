@@ -259,6 +259,7 @@ struct ChargesView: View {
                 }
             }
             .navigationTitle("Laden")
+            .navigationBarTitleDisplayMode(.inline)
             .onReceive(obd.$curCharge.map { $0 != nil }.removeDuplicates()) { liveCharging = $0 }
             .navigationDestination(for: UUID.self) { id in
                 if let c = store.charges.first(where: { $0.id == id }) { ChargeDetailView(c: c) } else { Text("Ladevorgang nicht gefunden.") }
