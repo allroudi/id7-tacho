@@ -710,7 +710,8 @@ struct ConnectionView: View {
         @AppStorage("id7night") private var nightSetting = 0
         @AppStorage("id7focus") private var focusSetting = false
         @AppStorage("id7haurl") private var haURL = ""
-        @AppStorage("id7bms") private var bmsMode = 0
+        @AppStorage("id7sleep") private var sleepMode = 1
+    @AppStorage("id7bms") private var bmsMode = 0
         @AppStorage("id7halive") private var haLive = true
         @AppStorage("id7warn") private var warnOn = true
         @AppStorage("id7warn1") private var warn1 = 20
@@ -728,9 +729,13 @@ struct ConnectionView: View {
                     }
                     Section("Abfrage") {
                         Picker("Akku-Spannung und -Temperatur", selection: $bmsMode) { Text("Sparsam").tag(0); Text("Genau").tag(1) }.pickerStyle(.segmented)
+                        Picker("Wenn das Auto schläft", selection: $sleepMode) {
+                            Text("Nur beim Öffnen prüfen").tag(0); Text("Alle 10 Min. prüfen").tag(1); Text("Immer abfragen").tag(2)
+                        }
+                        if obd.sleeping { Button("Jetzt abfragen") { obd.wake() } }
                         LabeledContent("Datenrate", value: obd.linkStats)
                         LabeledContent("Kilometerstand", value: obd.odometer.map { "\(fmt($0, 0)) km (OBD)" } ?? "noch nicht gelesen")
-                        Text("Sparsam fragt Spannung, Ladestand und Akkutemperatur seltener ab; die Leistung nutzt die zuletzt gemessene Spannung. Das macht Tempo, Leistung und Eco-Anzeige schneller und stabiler. Der Kilometerstand wird nur im Stand gelesen und gleicht die Strecke der Fahrten ab. Ist er am Auto nicht lesbar, rechnet die App weiter aus dem Tempo.").font(.footnote)
+                        Text("Sparsam fragt Spannung, Ladestand und Akkutemperatur seltener ab; die Leistung nutzt die zuletzt gemessene Spannung. Das macht Tempo, Leistung und Eco-Anzeige schneller und stabiler. Der Kilometerstand wird nur im Stand gelesen und gleicht die Strecke der Fahrten ab. Ist er am Auto nicht lesbar, rechnet die App weiter aus dem Tempo. Antwortet das Auto etwa 90 Sekunden nicht (abgestellt), pausiert die App die Abfrage – ständiges Anfragen hält Steuergeräte wach und kann die Alarmanlage auslösen. Beim Öffnen der App oder mit „Jetzt abfragen“ geht es sofort weiter.").font(.footnote)
                     }
                     if !link.found.isEmpty && link.deviceName.isEmpty {
                         Section("Gefundene Geräte") {

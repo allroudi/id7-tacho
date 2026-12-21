@@ -12,6 +12,7 @@ final class NotifDelegate: NSObject, UNUserNotificationCenterDelegate {
 @main
 struct ID7TachoApp: App {
     @StateObject private var obd = OBDSession()
+    @Environment(\.scenePhase) private var scenePhase
     private let notifDelegate = NotifDelegate()
 
     var body: some Scene {
@@ -19,6 +20,7 @@ struct ID7TachoApp: App {
             ContentView()
                 .environmentObject(obd)
                 .preferredColorScheme(.dark)
+                .onChange(of: scenePhase) { _, p in if p == .active { obd.wake() } }
                 .onAppear { notifDelegate.onTap = { if OBDSession.chargeAppEnabled { obd.askChargeApp = true } }; UNUserNotificationCenter.current().delegate = notifDelegate; UIApplication.shared.isIdleTimerDisabled = true;
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-landscape"), let sc = UIApplication.shared.connectedScenes.first as? UIWindowScene {

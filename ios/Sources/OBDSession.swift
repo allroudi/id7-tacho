@@ -95,6 +95,12 @@ final class OBDSession: ObservableObject {
     var tripKm: Double { cur.km }
     var tripKWh: Double { cur.kWh }
     private var lastTripTick = Date()
+    /// Schlafmodus: Antwortet das Auto längere Zeit nicht (abgestellt), ruht die Abfrage – ständiges Anfragen hält die Steuergeräte wach
+    /// und kann die Alarmanlage auslösen. 0 = nur beim Öffnen der App prüfen, 1 = alle 10 Min. eine Anfrage, 2 = immer weiter abfragen.
+    @Published private(set) var sleeping = false
+    private var wakeRequest = false
+    func wake() { wakeRequest = true }
+    private var sleepMode: Int { UserDefaults.standard.object(forKey: "id7sleep") == nil ? 1 : UserDefaults.standard.integer(forKey: "id7sleep") }
     private var lastTripSample: (sp: Double, p: Double, t: Date)?
     // Ladevorgänge (Auswertung in Charges.swift)
     let charges = ChargeStore()
@@ -611,6 +617,24 @@ final class OBDSession: ObservableObject {
         }
     }
 
+    /// Wartet im Schlafmodus, bis die App geöffnet wird (wake) oder – im Modus „alle 10 Min.“ – das Auto auf eine einzelne Anfrage antwortet.
+    /// Gibt true zurück, wenn es weitergehen soll.
+    private func sleepUntilWake() async throws -> Bool {
+        wakeRequest = false
+        var nextProbe = Date().addingTimeInterval(600)
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if wakeRequest { wakeRequest = false; return true }
+            if sleepMode == 2 { return true }
+            if sleepMode == 1, Date() >= nextProbe {
+                if group != "bms" { try await setGroup("bms"); group = "bms" }
+                if let raw = try await query("22F40D"), Self.parse(raw, prefix: "62F40D") != nil { return true }
+                nextProbe = Date().addingTimeInterval(600)
+            }
+        }
+        return false
+    }
+
     private static let groupOrder = ["bms", "motor", "drive", "e710", "hvac"]
     private var preciseBMS: Bool { UserDefaults.standard.integer(forKey: "id7bms") == 1 }
     /// Abfrageabstand in Durchläufen. Spannung, Ladestand und Akkutemperatur ändern sich langsam und werden sparsam abgefragt
@@ -656,6 +680,8 @@ final class OBDSession: ObservableObject {
             var skip: [String: Int] = [:], backoff: [String: Int] = [:]
             var cellNext = 0
             var idle = 0
+            var quietSince: Date?
+            wakeRequest = false
             while !Task.isCancelled {
                 cycle += 1
                 var got = 0
@@ -706,9 +732,17 @@ final class OBDSession: ObservableObject {
                         cellNext = (cellNext + 1) % 96
                     }
                 }
-                if got > 0 { status = "Verbunden: \(link.deviceName) ✓"; idle = 0 }
+                if got > 0 { status = "Verbunden: \(link.deviceName) ✓"; idle = 0; quietSince = nil }
                 else {
                     idle += 1
+                    if quietSince == nil { quietSince = Date() }
+                    if sleepMode != 2, let q = quietSince, Date().timeIntervalSince(q) > 90 {
+                        sleeping = true; status = "Auto schläft – Abfrage pausiert"
+                        let woke = try await sleepUntilWake()
+                        sleeping = false; quietSince = nil; idle = 0; skip = [:]
+                        if woke { status = "Verbunden: \(link.deviceName) ✓" }
+                        continue
+                    }
                     status = "Verbunden – Auto antwortet nicht (Zündung/Ready?)"
                     try? await Task.sleep(nanoseconds: UInt64(min(idle, 5)) * 1_000_000_000)   // Auto schläft: seltener nachfragen
                 }
