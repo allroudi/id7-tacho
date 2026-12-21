@@ -190,6 +190,8 @@ extension ChargeStore {
             c.tempMax = (c.tempStart ?? 10) + (dc ? 12 : 3)
             out.append(c)
         }
+        out.removeAll { JourneyDemo.window.contains($0.start) }
+        out += JourneyDemo.charges()
         return out.sorted { $0.start > $1.start }
     }
 }
@@ -204,7 +206,9 @@ struct DriveLogView: View {
     @AppStorage("id7logseg") private var seg = 0
     @ViewBuilder private var content: some View {
         #if DEBUG
-        if seg >= 2 {
+        if ProcessInfo.processInfo.arguments.contains("-journey-detail") {
+            JourneyDebugRoot(obd: obd)
+        } else if seg >= 2 {
             let all = ChargeStore.demoCharges()
             NavigationStack { ChargeDetailView(c: (seg == 2 ? all.first(where: { $0.isDC }) : all.first(where: { !$0.isDC })) ?? all[0]) }
         } else if seg == 0 { TripsView(obd: obd, store: obd.trips) } else { ChargesView(obd: obd, store: obd.charges) }

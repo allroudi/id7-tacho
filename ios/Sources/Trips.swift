@@ -237,18 +237,18 @@ private func tempColor(_ t: Double) -> Color {
     return Color(hue: 0.60 - 0.50 * x, saturation: 0.75, brightness: 0.95)
 }
 
-private func tripDur(_ s: TimeInterval) -> String {
+func tripDur(_ s: TimeInterval) -> String {
     let m = max(0, Int(s / 60))
     return m >= 60 ? "\(m / 60) h \(m % 60) min" : "\(m) min"
 }
 
-private let tripDayFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "EE d. MMM, HH:mm"; return f }()
-private let tripShortFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "EE d. MMM"; return f }()
-private let tripAxisFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "d.M."; return f }()
-private let tripLongFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "EEEE, d. MMMM yyyy, HH:mm"; return f }()
+let tripDayFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "EE d. MMM, HH:mm"; return f }()
+let tripShortFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "EE d. MMM"; return f }()
+let tripAxisFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "d.M."; return f }()
+let tripLongFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "EEEE, d. MMMM yyyy, HH:mm"; return f }()
 
 /// Kennzahl-Kachel
-private func statTile(_ v: String, _ l: String, color: Color = .primary, big: Bool = false) -> some View {
+func statTile(_ v: String, _ l: String, color: Color = .primary, big: Bool = false) -> some View {
     VStack(spacing: 2) {
         Text(v)
             .font((big ? Font.title2 : Font.title3).weight(.bold).monospacedDigit())
@@ -264,6 +264,7 @@ struct TripBarChart: View {
     let trips: [TripRecord]          // chronologisch, links alt → rechts neu
     let avg: Double?
     @Binding var selected: UUID?
+    var axisLabel: ((Int, TripRecord) -> String?)? = nil
 
     var body: some View {
         let vals: [Double] = trips.map { $0.avgCons ?? 0 }
@@ -314,10 +315,8 @@ struct TripBarChart: View {
                         Color.clear.frame(maxWidth: .infinity)
                             .overlay(
                                 Group {
-                                    if i % 5 == 0 {
-                                        Text(tripAxisFmt.string(from: t.start)).font(.caption2).foregroundStyle(.secondary)
-                                            .fixedSize()
-                                    }
+                                    let s: String? = axisLabel != nil ? axisLabel!(i, t) : (i % 5 == 0 ? tripAxisFmt.string(from: t.start) : nil)
+                                    if let s { Text(s).font(.caption2).foregroundStyle(.secondary).fixedSize() }
                                 }
                             )
                     }
@@ -352,6 +351,8 @@ struct TripsView: View {
     // bewusst ohne @ObservedObject: die Auswertung soll nicht bei jedem Messwert neu rechnen
     let obd: OBDSession
     @ObservedObject var store: TripStore
+    @ObservedObject var journeys: JourneyStore
+    @State private var journeyDraft: JourneyDraft?
     @State private var liveEnergy: Double?
     @State private var liveSoc: Double?
     @State private var learned = 0
@@ -361,7 +362,7 @@ struct TripsView: View {
 
     private let kpiColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
 
-    init(obd: OBDSession, store: TripStore) { self.obd = obd; self.store = store }
+    init(obd: OBDSession, store: TripStore) { self.obd = obd; self.store = store; self.journeys = obd.journeys }
 
     var body: some View {
         NavigationStack {
@@ -394,6 +395,9 @@ struct TripsView: View {
                 tempSection(rangeTrips, st.avgCons)
               }
                 chargeSection()
+                JourneySection(journeys: journeys.journeys, trips: store.trips, avg: allAvg) {
+                    journeyDraft = JourneyDraft(journey: JourneyStore.suggestion(trips: store.trips), isNew: true)
+                }
                 listSection(rangeTrips, st.avgCons ?? allAvg)
                 if !store.trips.isEmpty {
                     Section {
@@ -412,6 +416,10 @@ struct TripsView: View {
                 } else {
                     Text("Fahrt nicht gefunden.").foregroundStyle(.secondary)
                 }
+            }
+            .navigationDestination(for: JourneyRef.self) { r in JourneyDetailView(id: r.id, obd: obd) }
+            .sheet(item: $journeyDraft) { d in
+                JourneyEditView(draft: d, trips: store.trips) { journeys.upsert($0) }
             }
             .confirmationDialog("Alle gespeicherten Fahrten löschen?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Löschen", role: .destructive) { store.removeAll() }
@@ -865,6 +873,9 @@ extension TripStore {
             }
             out.append(t)
         }
+        out.removeAll { JourneyDemo.window.contains($0.start) }
+        out += JourneyDemo.legs()
+        out.sort { $0.start > $1.start }
         return out
     }
 }

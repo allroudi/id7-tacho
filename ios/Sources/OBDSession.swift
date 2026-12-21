@@ -121,6 +121,7 @@ final class OBDSession: ObservableObject {
     private var lastTripSample: (sp: Double, p: Double, t: Date)?
     // Ladevorgänge (Auswertung in Charges.swift)
     let charges = ChargeStore()
+    let journeys = JourneyStore()
     @Published var curCharge: ChargeRecord? = OBDSession.loadCurCharge()
     var lastChargeTick = Date()
     var lastChargeSample = Date.distantPast
