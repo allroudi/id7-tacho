@@ -37,6 +37,13 @@ struct TripRecord: Codable, Identifiable, Equatable {
         kmCorrected = true
     }
 
+    /// Eine Fahrt, die viel länger dauert als sie gefahren wurde (Start war der Zeitpunkt der vorigen Fahrt), bekommt einen plausiblen Start:
+    /// Ende minus Fahrzeit mit etwas Reserve für Stopps.
+    mutating func repairStart() {
+        guard movingSec > 60, duration > max(movingSec * 2.5, movingSec + 900) else { return }
+        start = end.addingTimeInterval(-movingSec * 1.1)
+    }
+
     var avgCons: Double? { km >= 0.5 ? kWh / km * 100 : nil }
     /// Ø-Außentemperatur der Fahrt in °C
     var avgOutside: Double? { if let a = tempSum, let b = tempSec, b > 30 { return a / b }; return nil }
@@ -175,7 +182,12 @@ final class TripStore: ObservableObject {
         }
         #endif
         if let d = try? Data(contentsOf: url) {
-            if let t = try? JSONDecoder().decode([TripRecord].self, from: d) { trips = t }
+            if var t = try? JSONDecoder().decode([TripRecord].self, from: d) {
+                var fixed = false
+                for i in t.indices { let o = t[i].start; t[i].repairStart(); if t[i].start != o { fixed = true } }
+                trips = t
+                if fixed { save() }
+            }
             else { try? d.write(to: url.deletingLastPathComponent().appendingPathComponent("trips.corrupt.json"), options: .atomic) }  // Sicherung, falls Dekodieren scheitert
         }
     }

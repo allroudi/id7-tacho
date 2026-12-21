@@ -111,7 +111,8 @@ final class OBDSession: ObservableObject {
     func finishTrip() {
         if !odoDirty, let o = odoStanding, cur.odoStart != nil { cur.odoEnd = o }
         cur.reconcileWithOdometer()
-        if cur.km >= 0.5 { trips.add(cur); sendTripToHA(cur) }
+        cur.repairStart()
+        if cur.km >= 0.5, cur.movingSec >= 60 { trips.add(cur); sendTripToHA(cur) }
         cur = TripRecord(); saveTrip()
     }
     private func saveTrip() { if let d = try? JSONEncoder().encode(cur) { UserDefaults.standard.set(d, forKey: "id7curTrip") } }
@@ -127,7 +128,8 @@ final class OBDSession: ObservableObject {
         if charging { if chargingSince == nil { chargingSince = now }; if now.timeIntervalSince(chargingSince!) > 60, cur.km > 0 { finishTrip() }; return }   // neue Fahrt nach dem Laden
         chargingSince = nil
         guard let sp = speed, let p = power else { return }
-        if cur.km == 0 && sp > 1 { cur.start = now; cur.socStart = soc; cur.odoStart = odoDirty ? nil : odoStanding; cur.odoEnd = nil; cur.kmIntegrated = nil; cur.kmCorrected = nil }
+        // Start der Fahrt = erstes echtes Fahren (> 1 km/h); Rauschen im Stand davor zählt nicht
+        if cur.movingSec == 0 && sp > 1 { cur.km = 0; cur.kWh = 0; cur.regenKWh = 0; cur.maxSpeed = 0; cur.effSum = 0; cur.effN = 0; cur.start = now; cur.socStart = soc; cur.odoStart = odoDirty ? nil : odoStanding; cur.odoEnd = nil; cur.kmIntegrated = nil; cur.kmCorrected = nil }
         if sp > 1 { odoDirty = true }
         cur.km += sp * dt / 3600
         cur.kWh += p * dt / 3600
@@ -196,7 +198,7 @@ final class OBDSession: ObservableObject {
         guard let e = values[k], Date().timeIntervalSince(e.t) <= maxAge else { return nil }
         return e.v
     }
-    var speed: Double? { val("speed", maxAge: 3) }
+    var speed: Double? { val("speed", maxAge: 3).flatMap { $0 <= 250 ? $0 : nil } }      // 255 = ungültig
     var current: Double? { val("current", maxAge: 5) }
     /// Motordrehzahl in U/min
     var motorRpm: Double? { val("rpm", maxAge: 4).flatMap { abs($0) < 20000 ? $0 : nil } }
