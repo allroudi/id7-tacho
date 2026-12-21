@@ -385,6 +385,9 @@ struct TripsView: View {
                 }
               }
               LiveTripSection()
+              JourneySection(journeys: journeys.journeys, trips: store.trips, avg: allAvg) {
+                  journeyDraft = JourneyDraft(journey: JourneyStore.suggestion(trips: store.trips), isNew: true)
+              }
               if skip < 2 { kpiSection(st, allAvg, cap) }
               if skip < 3 { chartSection(rangeTrips, st.avgCons) }
               if skip < 4 {
@@ -395,9 +398,6 @@ struct TripsView: View {
                 tempSection(rangeTrips, st.avgCons)
               }
                 chargeSection()
-                JourneySection(journeys: journeys.journeys, trips: store.trips, avg: allAvg) {
-                    journeyDraft = JourneyDraft(journey: JourneyStore.suggestion(trips: store.trips), isNew: true)
-                }
                 listSection(rangeTrips, st.avgCons ?? allAvg)
                 if !store.trips.isEmpty {
                     Section {
