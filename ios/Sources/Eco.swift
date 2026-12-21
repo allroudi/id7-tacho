@@ -59,7 +59,12 @@ struct EcoModel: Codable {
         let det = S[0] * S[2] - S[1] * S[1]
         if det > 0 {
             let a1 = (S[3] * S[2] - S[1] * S[4]) / det, c1 = (S[0] * S[4] - S[1] * S[3]) / det
-            if a1.isFinite && c1.isFinite { a = min(0.2, max(0.02, a1)); c = min(3e-5, max(2e-6, c1)) }
+            // Nur physikalisch plausible Werte für den ID.7 (Gegenwind oder nur ein gefahrenes Tempo verzerren sonst die Anpassung).
+            // Wird c begrenzt, passt a dazu neu an.
+            if a1.isFinite && c1.isFinite {
+                c = min(1.1e-5, max(6e-6, c1))
+                a = min(0.11, max(0.045, (S[3] - c * S[1]) / S[0]))
+            }
         }
         return (a, c)
     }
