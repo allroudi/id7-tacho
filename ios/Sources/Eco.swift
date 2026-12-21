@@ -1,10 +1,16 @@
 import Foundation
 
-/// Eco-Tempo: Verbrauch/100 km = 100·(a·v + c·v³ + P_grund)/v. a (Rollwiderstand) und c (Luftwiderstand)
-/// werden per gewichteter Kleinste-Quadrate-Anpassung aus gleichmäßigen Fahrphasen gelernt.
+/// Verbrauch/100 km = 100·(a·v + c·v³ + P_neben)/v. a (Rollwiderstand) und c (Luftwiderstand) werden per gewichteter
+/// Kleinste-Quadrate-Anpassung aus gleichmäßigen Fahrphasen gelernt, P_neben (Klima, Heizung, Bordnetz) im Stand gemessen.
+///
+/// Das rein sparsamste Tempo läge beim ID.7 bei etwa 40 km/h – als Empfehlung unbrauchbar. Das Eco-Tempo gewichtet deshalb
+/// auch die Zeit (je Straßentyp als „Zeitwert“ in kW): minimiert wird a + c·v² + (P_neben + P_zeit)/v, also
+/// v = ((P_neben + P_zeit) / 2c)^(1/3). Mehr Nebenverbrauch → etwas höheres Tempo. Ein bekanntes Tempolimit deckelt das Ergebnis.
 enum Road: String, CaseIterable {
     case stadt, land, bahn
-    var range: ClosedRange<Int> { switch self { case .stadt: return 30...50; case .land: return 60...100; case .bahn: return 100...150 } }
+    var range: ClosedRange<Int> { switch self { case .stadt: return 30...50; case .land: return 70...100; case .bahn: return 100...130 } }
+    /// „Zeitwert“ in kW: ergibt ohne Nebenverbraucher-Zuschlag rund 47 / 83 / 115 km/h
+    var timePower: Double { switch self { case .stadt: return 0.6; case .land: return 8; case .bahn: return 23 } }
 }
 
 struct EcoModel: Codable {
@@ -12,6 +18,7 @@ struct EcoModel: Codable {
     var paux: Double? = nil
     var pn = 0
     var n = 0
+    var acBase: Double? = nil    // Kompressorleistung bei der letzten Standmessung
 
     static let priorA = 0.069, priorC = 7.9e-6, priorP = 1.0
 
@@ -22,29 +29,39 @@ struct EcoModel: Codable {
         S[0] += w * v2; S[1] += w * v2 * v2; S[2] += w * v2 * v2 * v2; S[3] += w * v * y; S[4] += w * v2 * v * y
     }
 
-    /// v in km/h, pw in kW (positiv = Verbrauch); wird jede Sekunde aufgerufen. `recent` hält die letzten 4 Tempi.
-    mutating func learn(v: Double, pw: Double, recent: inout [Double]) {
+    /// Nebenverbraucher in kW: Standmessung, korrigiert um die seitherige Änderung der Kompressorleistung
+    func aux(ac: Double?) -> Double {
+        let base = paux.map { max(0, $0) } ?? Self.priorP
+        guard let ac, let ab = acBase else { return base }
+        return min(12, max(0.2, base + ac - ab))
+    }
+
+    /// v in km/h, pw in kW (positiv = Verbrauch), ac = Kompressorleistung; wird jede Sekunde aufgerufen. `recent` hält die letzten 4 Tempi.
+    mutating func learn(v: Double, pw: Double, ac: Double?, recent: inout [Double]) {
         if v < 1 {
-            if pw >= 0 && pw <= 15 { paux = paux.map { $0 + (pw - $0) * 0.02 } ?? pw; pn += 1 }
+            if pw >= 0 && pw <= 15 {
+                paux = paux.map { $0 + (pw - $0) * 0.05 } ?? pw; pn += 1
+                acBase = ac                                         // gehört zur aktuellen Standmessung; nil = Kompressor aus/unbekannt
+            }
             recent.removeAll(); return
         }
         recent.append(v); if recent.count > 4 { recent.removeFirst() }
-        if recent.count < 4 || v < 25 || pw < 0 { return }
+        if recent.count < 4 || v < 25 || pw < -15 { return }       // auch leichtes Gefälle mitlernen, sonst zählt nur bergauf
         if abs(v - recent[0]) / 3 / 3.6 > 0.25 { return }          // nur gleichmäßige Fahrt
-        let y = pw - (paux ?? Self.priorP)
-        if y < -1 || y > 80 { return }
+        let y = pw - aux(ac: ac)
+        if y < -20 || y > 80 { return }
         for i in 0..<5 { S[i] *= 0.9997 }
         add(v, y, 1); n += 1
     }
 
-    var coeffs: (a: Double, c: Double, p: Double) {
+    var coeffs: (a: Double, c: Double) {
         var a = Self.priorA, c = Self.priorC
         let det = S[0] * S[2] - S[1] * S[1]
         if det > 0 {
             let a1 = (S[3] * S[2] - S[1] * S[4]) / det, c1 = (S[0] * S[4] - S[1] * S[3]) / det
             if a1.isFinite && c1.isFinite { a = min(0.2, max(0.02, a1)); c = min(3e-5, max(2e-6, c1)) }
         }
-        return (a, c, paux.map { max(0, $0) } ?? Self.priorP)
+        return (a, c)
     }
 }
 
@@ -63,6 +80,9 @@ struct RoadDetector {
     }
     var auto: Road { ema >= 95 || (ema >= 80 && vmax >= 115) ? .bahn : ema >= 60 ? .land : .stadt }
     var gps: Road? = nil
+    var gpsLimit: Int? = nil
+    /// Tempolimit aus der Karte, nur solange der Straßentyp per GPS bestimmt wird
+    var limit: Int? { viaGPS ? gpsLimit : nil }
     var current: Road { manual ?? gps ?? auto }
     var viaGPS: Bool { manual == nil && gps != nil }
 
@@ -87,7 +107,7 @@ extension Road {
     var window: ClosedRange<Double> { switch self { case .stadt: return 0...80; case .land: return 30...130; case .bahn: return 60...170 } }
 }
 
-enum EcoHint: Equatable { case idle, ok, slower(Int), faster(Int) }
+enum EcoHint: Equatable { case idle, ok, slower(Int) }
 
 struct EcoState {
     let vopt: Int
@@ -96,34 +116,36 @@ struct EcoState {
     let yellow: ClosedRange<Int>     // Effizienz ≥ 80 %
     let costOpt: Double              // kWh/100 km beim Eco-Tempo
     let costNow: Double?             // kWh/100 km laut Modell beim aktuellen Tempo
+    let aux: Double                  // Nebenverbraucher in kW
     let hint: EcoHint
 }
 
 extension EcoModel {
-    func state(road: Road, speed: Double?) -> EcoState {
+    /// Effizienz = Verbrauch beim Eco-Tempo / Verbrauch beim aktuellen Tempo (langsamer als Eco-Tempo zählt als 100 %)
+    func state(road: Road, limit: Int?, ac: Double?, speed: Double?) -> EcoState {
         let m = coeffs                                            // Kleinste-Quadrate-Lösung nur einmal pro Aufruf
-        func c(_ v: Double) -> Double { 100 * (m.a * v + m.c * v * v * v + m.p) / v }
-        var best = road.range.lowerBound, bc = Double.infinity
-        for x in road.range { let k = c(Double(x)); if k < bc { bc = k; best = x } }
-        func eff(_ v: Double) -> Double { min(100, bc / c(v) * 100) }
+        let p = aux(ac: ac)
+        func c(_ v: Double) -> Double { 100 * (m.a * v + m.c * v * v * v + p) / v }
+        let ideal = cbrt((p + road.timePower) / (2 * m.c))
+        var best = min(road.range.upperBound, max(road.range.lowerBound, Int((ideal / 5).rounded()) * 5))
+        if let l = limit, l >= 20 { best = min(best, l) }
+        let bc = c(Double(best))
+        func eff(_ v: Double) -> Double { v <= Double(best) ? 100 : min(100, bc / c(v) * 100) }
         let lo = max(5, Int(road.window.lowerBound)), hi = Int(road.window.upperBound)
-        func zone(_ limit: Double) -> ClosedRange<Int> {
-            var a = best, b = best
-            while b + 1 <= hi && eff(Double(b + 1)) >= limit { b += 1 }
-            while a - 1 >= lo && eff(Double(a - 1)) >= limit { a -= 1 }
-            return a...b
+        func zone(_ level: Double) -> ClosedRange<Int> {
+            var b = best
+            while b + 1 <= hi && eff(Double(b + 1)) >= level { b += 1 }
+            return min(lo, b)...b
         }
         let green = zone(92), yellow = zone(80)
         var effNow: Int? = nil, costNow: Double? = nil
         var hint = EcoHint.idle
         if let v = speed, v >= 20 {
             effNow = Int(eff(v).rounded()); costNow = c(v)
-            func r5(_ x: Double) -> Int { max(5, Int((x / 5).rounded(.up)) * 5) }
-            if v > Double(green.upperBound) + 1 { hint = .slower(r5(v - Double(green.upperBound))) }
-            else if v < Double(green.lowerBound) - 1 && eff(v) < 92 && road != .stadt { hint = .faster(r5(Double(green.lowerBound) - v)) }   // nur bei schlechter Effizienz, nie in der Stadt / im Stau
+            if v > Double(green.upperBound) + 1 { hint = .slower(max(5, Int(((v - Double(best)) / 5).rounded()) * 5)) }
             else { hint = .ok }
         }
-        return EcoState(vopt: best, eff: effNow, green: green, yellow: yellow, costOpt: bc, costNow: costNow, hint: hint)
+        return EcoState(vopt: best, eff: effNow, green: green, yellow: yellow, costOpt: bc, costNow: costNow, aux: p, hint: hint)
     }
 }
 

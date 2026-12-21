@@ -9,6 +9,16 @@ enum OSMRoad {
         var road: String?      // Road.rawValue oder nil = unklar
         var oneway: Bool
         var pts: [Double]      // lat, lon, lat, lon …
+        var limit: Int? = nil  // Tempolimit in km/h, falls bekannt
+    }
+
+    /// Tempolimit aus den OSM-Angaben; ohne Schild gelten innerorts 50, außerorts (Landstraße) 100
+    static func speedLimit(tags: [String: String]) -> Int? {
+        if let v = speedValue(tags["maxspeed"]) { return tags["maxspeed"]?.contains("mph") == true ? nil : v }
+        let t = (tags["maxspeed"] ?? tags["maxspeed:type"] ?? tags["source:maxspeed"] ?? tags["zone:traffic"] ?? "").lowercased()
+        if t.hasSuffix(":urban") { return 50 }
+        if t.hasSuffix(":rural") { return 100 }
+        return nil
     }
 
     private static func speedValue(_ s: String?) -> Int? {
@@ -52,11 +62,11 @@ enum OSMRoad {
     }
 
     /// Passende Straßenklasse für eine Position. nil = kein eindeutiger Treffer.
-    static func match(lat: Double, lon: Double, acc: Double, course: Double, speed: Double, ways: [Way]) -> Road? {
+    static func match(lat: Double, lon: Double, acc: Double, course: Double, speed: Double, ways: [Way]) -> (road: Road, limit: Int?)? {
         let kx = 111_320 * cos(lat * .pi / 180), ky = 110_540.0
         let limit = min(40, max(20, acc) + 15)
-        var best: (d: Double, road: String?)? = nil
-        var second: (d: Double, road: String?)? = nil
+        var best: (d: Double, road: String?, limit: Int?)? = nil
+        var second: (d: Double, road: String?, limit: Int?)? = nil
         for w in ways {
             var i = 0
             while i + 3 < w.pts.count {
@@ -71,14 +81,14 @@ enum OSMRoad {
                     if !w.oneway && diff > 90 { diff = 180 - diff }
                     if diff > 35 { continue }
                 }
-                let cand = (d: r.d, road: w.road)
+                let cand = (d: r.d, road: w.road, limit: w.limit)
                 if best == nil || cand.d < best!.d { if let b = best, b.road != cand.road { second = b }; best = cand }
                 else if cand.road != best!.road && (second == nil || cand.d < second!.d) { second = cand }
             }
         }
         guard let b = best, let road = b.road else { return nil }
         if let s = second, s.road != b.road, s.d - b.d < 5 { return nil }   // Brücke/Parallelstraße → unklar
-        return Road(rawValue: road)
+        return Road(rawValue: road).map { (road: $0, limit: b.limit) }
     }
 }
 
@@ -93,6 +103,8 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
     @Published private(set) var stableRoad: Road?
+    @Published private(set) var stableLimit: Int?
+    private var pendingLimit: Int?, pendingLimitCount = 0
     @Published private(set) var status = "Aus"
     private(set) var gpsSpeedKmh: Double?
 
@@ -115,7 +127,8 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
         return URLSession(configuration: c)
     }()
     private lazy var cacheDir: URL = {
-        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("roadtiles")
+        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("roadtiles2")
+        try? FileManager.default.removeItem(at: u.deletingLastPathComponent().appendingPathComponent("roadtiles"))
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }()
@@ -147,12 +160,12 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func stop() {
         manager.stopUpdatingLocation()
-        active = false; stableRoad = nil; pending = nil; pendingCount = 0; gpsSpeedKmh = nil
+        active = false; stableRoad = nil; stableLimit = nil; pending = nil; pendingCount = 0; gpsSpeedKmh = nil
     }
 
     /// Jede Sekunde: ohne Treffer seit 25 s zurück auf die Tempo-Erkennung; veraltete GPS-Geschwindigkeit verwerfen
     func housekeeping() {
-        if stableRoad != nil && Date().timeIntervalSince(lastMatch) > 25 { stableRoad = nil; pending = nil; pendingCount = 0 }
+        if stableRoad != nil && Date().timeIntervalSince(lastMatch) > 25 { stableRoad = nil; stableLimit = nil; pending = nil; pendingCount = 0 }
         if gpsSpeedKmh != nil && Date().timeIntervalSince(lastSpeedFix) > 3 { gpsSpeedKmh = nil }
     }
 
@@ -211,11 +224,18 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         var ways: [OSMRoad.Way] = []
         for dx in -1...1 { for dy in -1...1 { if let w = tiles[key(tx + dx, ty + dy)] { ways += w } } }
-        guard let r = OSMRoad.match(lat: lat, lon: lon, acc: l.horizontalAccuracy, course: l.course, speed: l.speed, ways: ways) else { return }
+        guard let m = OSMRoad.match(lat: lat, lon: lon, acc: l.horizontalAccuracy, course: l.course, speed: l.speed, ways: ways) else { return }
+        let r = m.road
         lastMatch = Date()
-        if r == stableRoad { pending = nil; pendingCount = 0; return }
+        if r == stableRoad {
+            pending = nil; pendingCount = 0
+            // Neues Limit erst nach 3 gleichen Treffern übernehmen (Kreuzungen, Brücken)
+            if m.limit == pendingLimit { pendingLimitCount += 1 } else { pendingLimit = m.limit; pendingLimitCount = 1 }
+            if pendingLimitCount >= 3 && stableLimit != m.limit { stableLimit = m.limit }
+            return
+        }
         if r == pending { pendingCount += 1 } else { pending = r; pendingCount = 1; pendingSince = Date() }
-        if pendingCount >= 4 && Date().timeIntervalSince(pendingSince) >= 6 { stableRoad = r; pending = nil; pendingCount = 0 }
+        if pendingCount >= 4 && Date().timeIntervalSince(pendingSince) >= 6 { stableRoad = r; stableLimit = m.limit; pendingLimit = m.limit; pendingLimitCount = 0; pending = nil; pendingCount = 0 }
     }
 
     private func key(_ tx: Int, _ ty: Int) -> String { "\(ty)_\(tx)" }
@@ -271,7 +291,7 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
             let tags = (e["tags"] as? [String: String]) ?? [:]
             var pts: [Double] = []
             for p in g { if let la = p["lat"], let lo = p["lon"] { pts += [la, lo] } }
-            out.append(OSMRoad.Way(road: OSMRoad.classify(tags: tags)?.rawValue, oneway: tags["oneway"] == "yes" || tags["highway"] == "motorway", pts: pts))
+            out.append(OSMRoad.Way(road: OSMRoad.classify(tags: tags)?.rawValue, oneway: tags["oneway"] == "yes" || tags["highway"] == "motorway", pts: pts, limit: OSMRoad.speedLimit(tags: tags)))
         }
         return out
     }

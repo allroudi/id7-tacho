@@ -74,7 +74,6 @@ enum VW {
     static let efficiency = "Effizienz"
     static let ecoSpeed = "Eco-Tempo"
     static let slower = "Tempo reduzieren"
-    static let faster = "Tempo erhöhen"
     static let ideal = "Effizient"
     static let standstill = "Stillstand"
     static let ecoFrom = "Eco ab 20 km/h"
@@ -369,6 +368,11 @@ struct EcoCard: View {
             HStack(spacing: 5) {
                 Image(systemName: road.icon)
                 Text(road.short).lineLimit(1).minimumScaleFactor(0.7)
+                if let l = obd.road.limit {                          // Tempolimit laut Karte, wie ein Verkehrsschild
+                    Text("\(l)").font(.system(size: 11, weight: .heavy)).foregroundStyle(.black).frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.white)).overlay(Circle().stroke(Color.red, lineWidth: 3))
+                        .accessibilityLabel("Tempolimit \(l)")
+                }
                 Text(badgeText).font(.caption2.bold()).padding(.horizontal, 5).background(Capsule().fill(Color.white.opacity(0.15)))
             }
             .font(.subheadline.weight(.semibold))
@@ -396,7 +400,6 @@ struct EcoCard: View {
             } else {
                 switch st.hint {
                 case .slower(let d): HintLabel(symbol: "arrow.down", big: "−\(d)", word: VW.slower, color: col)
-                case .faster(let d): HintLabel(symbol: "arrow.up", big: "+\(d)", word: VW.faster, color: col)
                 default: HintLabel(symbol: "checkmark", big: VW.ideal, word: "", color: col)
                 }
             }
@@ -431,7 +434,7 @@ struct EcoCard: View {
             if !compact {
                 VStack(spacing: 2) {
                     HStack(spacing: 0) { col(VW.consumption, nowS); col("Ø Fahrt", avgS); col("Eco", fmt(st.costOpt, 1), .green) }
-                    Text("kWh/100 km" + extra).font(.caption2).foregroundStyle(Color.white.opacity(0.55))
+                    Text("kWh/100 km · Nebenverbraucher \(fmt(st.aux, 1)) kW" + extra).font(.caption2).foregroundStyle(Color.white.opacity(0.55)).lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
             Text("Jetzt \(nowS) · Ø \(avgS) · Eco \(fmt(st.costOpt, 1))").font(.callout.weight(.semibold).monospacedDigit()).lineLimit(1)

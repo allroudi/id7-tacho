@@ -8,7 +8,7 @@ struct TachoAttributes: ActivityAttributes {
         var power: Double?       // kW, negativ = Rekuperation
         var soc: Int?            // %
         var rangeKm: Int?
-        var hint: Int            // 0 idle, 1 ok, 2 langsamer, 3 schneller
+        var hint: Int            // 0 idle, 1 ok, 2 langsamer
         var delta: Int           // km/h Abweichung zum Eco-Tempo
         var eff: Int?            // Effizienz %
         var ecoSpeed: Int?

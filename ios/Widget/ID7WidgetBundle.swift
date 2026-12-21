@@ -13,18 +13,17 @@ private func f(_ v: Double?, _ d: Int = 0) -> String {
 }
 
 private func hintColor(_ s: TachoAttributes.ContentState) -> Color {
-    switch s.hint { case 2: return .yellow; case 3: return .cyan; case 1: return .green; default: return .gray }
+    switch s.hint { case 2: return .yellow; case 1: return .green; default: return .gray }
 }
 private func hintText(_ s: TachoAttributes.ContentState) -> String {
     switch s.hint {
     case 2: return "↓ \(s.delta) Tempo reduzieren"
-    case 3: return "↑ +\(s.delta) Tempo erhöhen"
     case 1: return "✓ Effizient"
     default: return "Stillstand"
     }
 }
 private func hintShort(_ s: TachoAttributes.ContentState) -> String {
-    switch s.hint { case 2: return "↓\(s.delta)"; case 3: return "↑+\(s.delta)"; case 1: return "✓"; default: return "–" }
+    switch s.hint { case 2: return "↓\(s.delta)"; case 1: return "✓"; default: return "–" }
 }
 
 struct TachoLiveActivity: Widget {

@@ -54,7 +54,7 @@ final class OBDSession: ObservableObject {
         PID(key: "mot", group: "drive", cmd: "224672", every: 8, optional: true, page: "temp") { b in
             b.count >= 4 ? Double(Float(bitPattern: UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3]))) : nil },
         // Klimasteuergerät: Kompressorleistung = Bytes F,G in Watt (65535 = ungültig)
-        PID(key: "acPow", group: "hvac", cmd: "220800", every: 6, optional: true, page: "temp") { b in
+        PID(key: "acPow", group: "hvac", cmd: "220800", every: 6, optional: true) { b in
             b.count >= 7 && !(b[5] == 255 && b[6] == 255) ? Double(Int(b[5]) * 256 + Int(b[6])) / 1000 : nil },
         PID(key: "acRpm", group: "hvac", cmd: "222603", every: 6, optional: true, page: "temp") { b in b.count >= 1 ? Double(b[0]) * 100 : nil },
         PID(key: "evap", group: "hvac", cmd: "222612", every: 8, optional: true, page: "temp") { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) / 10 : nil },
@@ -368,7 +368,7 @@ final class OBDSession: ObservableObject {
     private func pushLive() {
         let st = ecoState
         var hint = 0, delta = 0
-        switch st.hint { case .idle: hint = 0; case .ok: hint = 1; case .slower(let n): hint = 2; delta = -n; case .faster(let n): hint = 3; delta = n }
+        switch st.hint { case .idle: hint = 0; case .ok: hint = 1; case .slower(let n): hint = 2; delta = -n }
         let cs = TachoAttributes.ContentState(
             speed: speed.map { Int($0.rounded()) }, power: power.map { ($0 * 10).rounded() / 10 },
             soc: soc.map { Int($0.rounded()) }, rangeKm: rangeKm.map { Int($0.rounded()) },
@@ -390,10 +390,11 @@ final class OBDSession: ObservableObject {
         locator.setActive(locator.enabled && link.state == .ready && !sleeping && UIApplication.shared.applicationState == .active)
         locator.housekeeping()
         if road.gps != locator.stableRoad { road.gps = locator.stableRoad }
+        if road.gpsLimit != locator.stableLimit { road.gpsLimit = locator.stableLimit }
         if let s = speed, s >= 15, let p = power { let i = p * 100 / s; consNow = consNow.map { $0 + (i - $0) * 0.2 } ?? i } else if consNow != nil { consNow = nil }
         guard let v = speed ?? locator.gpsSpeedKmh else { return }
         road.tick(v, dt: 1)
-        if let s = speed, let p = power { eco.learn(v: s, pw: p, recent: &recentSpeeds) }   // Lernen nur mit OBD-Tempo
+        if let s = speed, let p = power { eco.learn(v: s, pw: p, ac: compressorKW, recent: &recentSpeeds) }   // Lernen nur mit OBD-Tempo
         saveCount += 1
         if saveCount % 10 == 0, let d = try? JSONEncoder().encode(eco) { UserDefaults.standard.set(d, forKey: "id7eco") }
     }
@@ -408,7 +409,9 @@ final class OBDSession: ObservableObject {
     var odometer: Double? { odoStanding ?? val("odo", maxAge: 86400) }
 
     func cycleRoad() { road.cycle() }
-    var ecoState: EcoState { eco.state(road: road.current, speed: speed) }
+    /// Leistung des Klimakompressors in kW (nur bei laufender Klimaanlage lesbar)
+    var compressorKW: Double? { val("acPow", maxAge: 300).flatMap { (0...12).contains($0) ? $0 : nil } }
+    var ecoState: EcoState { eco.state(road: road.current, limit: road.limit, ac: compressorKW, speed: speed) }
     /// Reichweitengewinn in km, wenn man ab jetzt mit Eco-Tempo statt mit dem aktuellen Tempo führe
     func ecoExtraKm(_ s: EcoState) -> Int? {
         guard case .slower = s.hint, let e = energyKWh, let cn = s.costNow, cn > s.costOpt, s.costOpt > 0 else { return nil }
@@ -676,6 +679,7 @@ final class OBDSession: ObservableObject {
         case "soc": return preciseBMS ? 8 : (charging ? 10 : 25)
         case "batTemp": return preciseBMS ? 8 : (charging ? 20 : 60)
         case "rpm", "torque": return 4
+        case "acPow": return tempVisible ? 6 : 120    // fürs Eco-Tempo reicht selten
         case "outT": return tempVisible ? 8 : 120     // ändert sich langsam; gleicher Takt wie die e710-Werte (weniger Protokollwechsel)
         default: return p.every
         }
@@ -748,7 +752,7 @@ final class OBDSession: ObservableObject {
                         odoFails += 1
                         if odoFails >= 4 { odoFails = 0; odoRetryAt = Date().addingTimeInterval(600) }   // nicht verfügbar → selten erneut versuchen
                     } else if p.optional {
-                        let cap = p.key == "outT" ? 3 : max(1, 256 / p.every)
+                        let cap = (p.key == "outT" || p.key == "acPow") ? 3 : max(1, 256 / p.every)
                         let nb = min(cap, max(1, (backoff[p.key] ?? 0) * 2))
                         backoff[p.key] = nb; skip[p.key] = nb
                     }
