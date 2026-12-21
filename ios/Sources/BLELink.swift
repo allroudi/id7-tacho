@@ -176,7 +176,7 @@ final class BLELink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
-        guard ch.uuid == rx?.uuid, let d = ch.value, let s = String(data: d, encoding: .utf8) else { return }
-        onData?(s)
+        guard ch.uuid == rx?.uuid, let d = ch.value else { return }
+        onData?(String(decoding: d, as: UTF8.self))   // tolerant: ein ungültiges Byte darf nicht die ganze Antwort (samt „>“) verwerfen
     }
 }

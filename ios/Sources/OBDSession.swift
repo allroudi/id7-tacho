@@ -34,6 +34,11 @@ final class OBDSession: ObservableObject {
         PID(key: "rpm", group: "bms", cmd: "22F40C", every: 2, optional: true) { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) / 4 : nil },
         // Motordrehmoment (OBDb ID.4, Steuergerät 0x76, 22 033B: 16 Bit vorzeichenbehaftet in Nm; am ID.7 unbestätigt)
         PID(key: "torque", group: "motor", cmd: "22033B", every: 3, optional: true) { b in b.count >= 2 ? OBDSession.i16(b[0], b[1]) : nil },
+        // Kilometerstand (OBDb ID.4, Steuergerät 0x76, 22 295A: 24 Bit, km; am ID.7 unbestätigt) – nur im Stand, nur bei Bedarf
+        PID(key: "odo", group: "motor", cmd: "22295A", every: 30, optional: true) { b in
+            guard b.count >= 3 else { return nil }
+            let v = Double(Int(b[0]) << 16 | Int(b[1]) << 8 | Int(b[2]))
+            return v >= 1 && v < 1_500_000 ? v : nil },
         PID(key: "voltage", group: "bms", cmd: "221E3B", every: 2, optional: false) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) / 4 : nil },
         PID(key: "soc", group: "bms", cmd: "22028C", every: 8, optional: false) { b in
             b.count >= 1 ? max(0, min(100, Double(b[0]) * 20.4 / 46 - 6.4)) : nil },
@@ -104,6 +109,8 @@ final class OBDSession: ObservableObject {
     func resetTrip() { finishTrip() }
     /// Beendet die laufende Fahrt; ab 0,5 km wird sie im Fahrtenprotokoll gespeichert.
     func finishTrip() {
+        if !odoDirty, let o = odoStanding, cur.odoStart != nil { cur.odoEnd = o }
+        cur.reconcileWithOdometer()
         if cur.km >= 0.5 { trips.add(cur); sendTripToHA(cur) }
         cur = TripRecord(); saveTrip()
     }
@@ -120,7 +127,8 @@ final class OBDSession: ObservableObject {
         if charging { if chargingSince == nil { chargingSince = now }; if now.timeIntervalSince(chargingSince!) > 60, cur.km > 0 { finishTrip() }; return }   // neue Fahrt nach dem Laden
         chargingSince = nil
         guard let sp = speed, let p = power else { return }
-        if cur.km == 0 && sp > 1 { cur.start = now; cur.socStart = soc }
+        if cur.km == 0 && sp > 1 { cur.start = now; cur.socStart = soc; cur.odoStart = odoDirty ? nil : odoStanding; cur.odoEnd = nil; cur.kmIntegrated = nil; cur.kmCorrected = nil }
+        if sp > 1 { odoDirty = true }
         cur.km += sp * dt / 3600
         cur.kWh += p * dt / 3600
         if p < 0 { cur.regenKWh += -p * dt / 3600 }
@@ -142,7 +150,16 @@ final class OBDSession: ObservableObject {
     @Published private(set) var dtcMsg = ""
     @Published private(set) var dtcTime: Date?
     private var dtcJob = false
-    private var group = ""
+    private var group = "" { didSet { if group.isEmpty { atState = [:] } } }
+    private var atState: [String: String] = [:]          // zuletzt gesetzte AT-Befehle (nur Änderungen senden)
+    // Kilometerstand für die Fahrten (nur Messung im Stand zählt)
+    var odoStanding: Double?
+    var odoDirty = false
+    var odoRetryAt = Date.distantPast
+    private var odoFails = 0
+    private var timeoutStreak = 0
+    private var qCount = 0, qTimeouts = 0, qSince = Date()
+    @Published var linkStats = "–"
 
     private var buf = ""
     private var waiter: CheckedContinuation<String, Error>?
@@ -190,9 +207,9 @@ final class OBDSession: ObservableObject {
         let t = (p >= 0 ? p * eta : p / eta) * 9549 / abs(n)
         return (max(-800, min(800, t)), true)
     }
-    var voltage: Double? { val("voltage", maxAge: 8) }
-    var soc: Double? { val("soc", maxAge: 60) }
-    var batTemp: Double? { val("batTemp", maxAge: 120).flatMap { (-40...80).contains($0) ? $0 : nil } }
+    var voltage: Double? { val("voltage", maxAge: 40) }
+    var soc: Double? { val("soc", maxAge: 120) }
+    var batTemp: Double? { val("batTemp", maxAge: 400).flatMap { (-40...80).contains($0) ? $0 : nil } }
     /// Geschätzte Schnellladefähigkeit in kW (≈): aus Akku-Temperatur und Ladestand, nur an wenigen Punkten (ca. 5–9 °C, 42–48 %) kalibriert.
     /// Der echte Wert der Infotainment-Anzeige ist per OBD nicht lesbar. Nur wenn die Temperatur frisch ist und nicht gerade geladen wird.
     var fastChargeEstimate: Int? {
@@ -325,6 +342,7 @@ final class OBDSession: ObservableObject {
         checkLowSoc()
         chargeTick()
         haTick()
+        updateLinkStats()
         if saveCount % 10 == 0 { saveTrip() }
         locator.setActive(locator.enabled && link.state == .ready && UIApplication.shared.applicationState == .active)
         locator.housekeeping()
@@ -336,6 +354,15 @@ final class OBDSession: ObservableObject {
         saveCount += 1
         if saveCount % 10 == 0, let d = try? JSONEncoder().encode(eco) { UserDefaults.standard.set(d, forKey: "id7eco") }
     }
+
+    private func updateLinkStats() {
+        let dt = Date().timeIntervalSince(qSince)
+        guard dt >= 10 else { return }
+        linkStats = link.state == .ready ? String(format: "%.1f Abfragen/s · %d Zeitüberschreitungen", Double(qCount) / dt, qTimeouts) + " (letzte \(Int(dt)) s)" : "–"
+        qCount = 0; qTimeouts = 0; qSince = Date()
+    }
+    /// Kilometerstand laut Auto (nur wenn per OBD lesbar)
+    var odometer: Double? { odoStanding ?? val("odo", maxAge: 86400) }
 
     func cycleRoad() { road.cycle() }
     var ecoState: EcoState { eco.state(road: road.current, speed: speed) }
@@ -539,8 +566,56 @@ final class OBDSession: ObservableObject {
         return out
     }
 
+    private static let atKeys = ["ATSP", "ATCP", "ATSH", "ATFCSH", "ATFCSD", "ATFCSM", "ATCRA", "ATST"]
+    /// Stellt die AT-Einstellungen einer Gruppe ein – es werden nur Befehle gesendet, die sich gegenüber dem letzten Stand ändern.
     private func setGroup(_ g: String) async throws {
-        for c in Self.groups[g] ?? [] { _ = try await send(c, timeout: 3) }
+        let cmds = Self.groups[g] ?? []
+        if let pn = cmds.first(where: { $0.hasPrefix("ATSP") }), atState["ATSP"] != pn { atState = [:] }   // Protokollwechsel: alles neu setzen
+        for c in cmds {
+            let k = Self.atKeys.first { c.hasPrefix($0) } ?? c
+            if atState[k] == c { continue }
+            let r = try await send(c, timeout: 3)
+            atState[k] = r.uppercased().contains("OK") ? c : nil
+        }
+    }
+
+    /// Abfrage mit Zeitüberschreitung ohne Abbruch der Schleife: bei ausbleibender Antwort wird die Verbindung zum Adapter neu
+    /// synchronisiert (verspätete Antworten würden sonst allen folgenden Befehlen zugeordnet) und `nil` geliefert.
+    /// Erst nach mehreren Zeitüberschreitungen in Folge wird die Schleife neu gestartet.
+    private func query(_ cmd: String, timeout: Double = 2.5) async throws -> String? {
+        do {
+            let r = try await send(cmd, timeout: timeout)
+            timeoutStreak = 0; qCount += 1
+            return r
+        } catch OBDError.timeout {
+            timeoutStreak += 1; qTimeouts += 1
+            log("Zeitüberschreitung bei \(cmd) (\(timeoutStreak))")
+            if timeoutStreak >= 5 { throw OBDError.timeout(cmd) }
+            try? await Task.sleep(nanoseconds: 300_000_000)         // verspätete Antwort abwarten
+            for _ in 0..<3 {
+                if let r = try? await send("ATE0", timeout: 1.5), r.uppercased().contains("OK") { break }
+            }
+            return nil
+        }
+    }
+
+    private static let groupOrder = ["bms", "motor", "drive", "e710", "hvac"]
+    private var preciseBMS: Bool { UserDefaults.standard.integer(forKey: "id7bms") == 1 }
+    /// Abfrageabstand in Durchläufen. Spannung, Ladestand und Akkutemperatur ändern sich langsam und werden sparsam abgefragt
+    /// (die Leistung nutzt die zuletzt gemessene Spannung); in der Einstellung „Genau“ wie zuvor.
+    private func interval(_ p: PID) -> Int {
+        switch p.key {
+        case "voltage": return preciseBMS ? 2 : 12
+        case "soc": return preciseBMS ? 8 : (charging ? 10 : 25)
+        case "batTemp": return preciseBMS ? 8 : (charging ? 20 : 60)
+        case "rpm", "torque": return 4
+        default: return p.every
+        }
+    }
+    /// Kilometerstand nur im Stand lesen: einmal nach der Verbindung und einmal nach jeder Fahrt
+    private func odoWanted() -> Bool {
+        guard Date() >= odoRetryAt, (speed ?? 99) < 1 else { return false }
+        return odoStanding == nil || odoDirty
     }
 
     // MARK: Schleife
@@ -563,26 +638,44 @@ final class OBDSession: ObservableObject {
                 log("\(c) → \(r.replacingOccurrences(of: "\r", with: " ").trimmingCharacters(in: .whitespacesAndNewlines))")
             }
             group = ""
+            odoStanding = nil; odoDirty = false; timeoutStreak = 0
             var cycle = 0
             var skip: [String: Int] = [:], backoff: [String: Int] = [:]
             var cellNext = 0
+            var idle = 0
             while !Task.isCancelled {
                 cycle += 1
                 var got = 0
                 if dtcJob { dtcJob = false; try await dtcScan(); group = ""; skip = [:] }
                 if scanParams != nil, scanBusy { try await runScan(); skip = [:] }
                 if traceOn, Date().timeIntervalSince(traceLast) >= traceCfg.interval { try await runTrace(); skip = [:] }
+                // fällige Abfragen; je Steuergerät gebündelt (jeder Gruppenwechsel kostet mehrere AT-Befehle)
+                var due: [PID] = []
                 for p in Self.pids {
-                    if Task.isCancelled { return }
-                    if cycle > 1 && cycle % p.every != 0 { continue }
+                    if p.key == "odo" { if odoWanted() { due.append(p) }; continue }
+                    if cycle > 1 && cycle % interval(p) != 0 { continue }
                     if p.page == "temp" && !tempVisible { continue }
                     if let s = skip[p.key], s > 0 { skip[p.key] = s - 1; continue }
+                    due.append(p)
+                }
+                let curG = group
+                due = due.enumerated().sorted { x, y in
+                    let rx = x.element.group == curG ? -1 : (Self.groupOrder.firstIndex(of: x.element.group) ?? 9)
+                    let ry = y.element.group == curG ? -1 : (Self.groupOrder.firstIndex(of: y.element.group) ?? 9)
+                    return (rx, x.offset) < (ry, y.offset)
+                }.map { $0.element }
+                for p in due {
+                    if Task.isCancelled { return }
                     if group != p.group { try await setGroup(p.group); group = p.group }
-                    let raw = try await send(p.cmd)
+                    let raw = try await query(p.cmd)
                     let prefix = String(format: "%02X", Int(p.cmd.prefix(2), radix: 16)! + 0x40) + p.cmd.dropFirst(2)
-                    if let b = Self.parse(raw, prefix: prefix), let v = p.decode(b), v.isFinite {
+                    if let raw, let b = Self.parse(raw, prefix: prefix), let v = p.decode(b), v.isFinite {
                         values[p.key] = (v, Date()); backoff[p.key] = 0; got += 1
                         for a in p.also { if let av = a.decode(b), av.isFinite { values[a.key] = (av, Date()) } }
+                        if p.key == "odo" { odoFails = 0; if (speed ?? 99) < 1 { odoStanding = v; odoDirty = false } }
+                    } else if p.key == "odo" {
+                        odoFails += 1
+                        if odoFails >= 4 { odoFails = 0; odoRetryAt = Date().addingTimeInterval(600) }   // nicht verfügbar → selten erneut versuchen
                     } else if p.optional {
                         let nb = min(max(1, 256 / p.every), max(1, (backoff[p.key] ?? 0) * 2))
                         backoff[p.key] = nb; skip[p.key] = nb
@@ -593,22 +686,25 @@ final class OBDSession: ObservableObject {
                     if group != "bms" { try await setGroup("bms"); group = "bms" }
                     for _ in 0..<8 {
                         let did = String(format: "1E%02X", 0x40 + cellNext)
-                        let raw = try await send("22" + did)
-                        if let b = Self.parse(raw, prefix: "62" + did), b.count >= 2 {
+                        if let raw = try await query("22" + did), let b = Self.parse(raw, prefix: "62" + did), b.count >= 2 {
                             cells[cellNext] = Double(Int(b[0]) * 256 + Int(b[1])) / 1000 + 1
                         }
                         cellNext = (cellNext + 1) % 96
                     }
                 }
-                if got > 0 { status = "Verbunden: \(link.deviceName) ✓" }
-                else { status = "Verbunden – Auto antwortet nicht (Zündung/Ready?)"; try? await Task.sleep(nanoseconds: 1_000_000_000) }
+                if got > 0 { status = "Verbunden: \(link.deviceName) ✓"; idle = 0 }
+                else {
+                    idle += 1
+                    status = "Verbunden – Auto antwortet nicht (Zündung/Ready?)"
+                    try? await Task.sleep(nanoseconds: UInt64(min(idle, 5)) * 1_000_000_000)   // Auto schläft: seltener nachfragen
+                }
             }
         } catch OBDError.disconnected {
             // Adapter weg – BLELink verbindet automatisch neu und startet die Schleife erneut
         } catch {
             log("Fehler: \(error)")
-            status = "Fehler – neuer Versuch …"
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            status = "Adapter antwortet nicht – neuer Start …"
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
             if link.state == .ready { startLoop() }
         }
     }

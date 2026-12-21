@@ -17,7 +17,23 @@ struct TripRecord: Codable, Identifiable, Equatable {
     var socEnd: Double?
     var effSum = 0.0         // Summe der Effizienz-Werte (nur ab 20 km/h), für den Mittelwert
     var effN = 0
+    var odoStart: Double?            // Kilometerstand laut Auto am Start (nur im Stand gemessen)
+    var odoEnd: Double?
+    var kmIntegrated: Double?        // aus dem Tempo aufsummierte Strecke, falls per Kilometerstand korrigiert
+    var kmCorrected: Bool?
     var roadSec: [String: Double]?   // Sekunden je Straßentyp: "stadt", "land", "ab" (optional → alte Fahrten laden weiter)
+
+    /// Gleicht die aufsummierte Strecke mit dem Kilometerstand ab. Weicht sie um mehr als die Anzeige-Rundung ab (Lücken in der
+    /// Datenabfrage oder Tempo-Abweichung), gilt der Kilometerstand; bei Lücken werden die Energiesummen im gleichen Verhältnis hochgerechnet.
+    mutating func reconcileWithOdometer() {
+        guard let a = odoStart, let b = odoEnd, b > a, b - a < 3000 else { return }
+        let d = b - a
+        guard abs(d - km) > 1.0 + 0.03 * km else { return }
+        kmIntegrated = km
+        if km > 0.3, d > km, d / km < 3 { let f = d / km; kWh *= f; regenKWh *= f; movingSec *= f }
+        km = d
+        kmCorrected = true
+    }
 
     var avgCons: Double? { km >= 0.5 ? kWh / km * 100 : nil }
     var avgSpeed: Double? { movingSec > 30 ? km / movingSec * 3600 : nil }
@@ -177,12 +193,12 @@ final class TripStore: ObservableObject {
 
     var csv: String {
         let f = ISO8601DateFormatter()
-        var s = "Start;Ende;km;kWh;kWh/100km;Ø km/h;Max km/h;Ladestand Start;Ladestand Ende;Rekuperation kWh;Effizienz %;Rekup.-Anteil %\n"
+        var s = "Start;Ende;km;kWh;kWh/100km;Ø km/h;Max km/h;Ladestand Start;Ladestand Ende;Rekuperation kWh;Effizienz %;Rekup.-Anteil %;Kilometerstand Start;Kilometerstand Ende\n"
         func n(_ v: Double?, _ d: Int = 1) -> String { v.map { String(format: "%.\(d)f", $0).replacingOccurrences(of: ".", with: ",") } ?? "" }
         for t in trips.reversed() {
             s += [f.string(from: t.start), f.string(from: t.end), n(t.km), n(t.kWh, 2), n(t.avgCons), n(t.avgSpeed, 0), n(t.maxSpeed, 0),
                   n(t.socStart, 0), n(t.socEnd, 0), n(t.regenKWh, 2), t.effAvg.map(String.init) ?? "",
-                  n(t.regenShare.map { $0 * 100 }, 0)].joined(separator: ";") + "\n"
+                  n(t.regenShare.map { $0 * 100 }, 0), n(t.odoStart, 0), n(t.odoEnd, 0)].joined(separator: ";") + "\n"
         }
         return s
     }
@@ -633,6 +649,17 @@ struct TripDetailView: View {
                 statTile(fmt(t.avgSpeed, 0), "Ø km/h")
                 statTile(fmt(t.maxSpeed, 0), "max km/h")
                 statTile(t.effAvg.map { "\($0) %" } ?? "–", "Effizienz")
+            }
+            if let a = t.odoStart, let b = t.odoEnd {
+                Divider().padding(.vertical, 4)
+                HStack {
+                    Text("Kilometerstand").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(fmt(a, 0)) → \(fmt(b, 0)) km").font(.subheadline.monospacedDigit())
+                }
+                if t.kmCorrected == true {
+                    Text("Strecke und Energie per Kilometerstand korrigiert (Lücken in der Datenabfrage).").font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
     }
