@@ -95,6 +95,7 @@ final class OBDSession: ObservableObject {
     var tripKm: Double { cur.km }
     var tripKWh: Double { cur.kWh }
     private var lastTripTick = Date()
+    private var lastTripSample: (sp: Double, p: Double, t: Date)?
     // Ladevorgänge (Auswertung in Charges.swift)
     let charges = ChargeStore()
     @Published var curCharge: ChargeRecord? = OBDSession.loadCurCharge()
@@ -117,7 +118,7 @@ final class OBDSession: ObservableObject {
     }
     private func saveTrip() { if let d = try? JSONEncoder().encode(cur) { UserDefaults.standard.set(d, forKey: "id7curTrip") } }
     private func tripTick() {
-        let now = Date(); let dt = max(0, min(3, now.timeIntervalSince(lastTripTick))); lastTripTick = now
+        let now = Date(); let dt = max(0, min(8, now.timeIntervalSince(lastTripTick))); lastTripTick = now
         if cur.km > 0, now.timeIntervalSince(cur.end) > 1800 { finishTrip() }                    // liegen gebliebene Fahrt (z. B. App war beendet)
         if link.state != .ready {
             if offlineSince == nil { offlineSince = now }
@@ -127,7 +128,10 @@ final class OBDSession: ObservableObject {
         offlineSince = nil
         if charging { if chargingSince == nil { chargingSince = now }; if now.timeIntervalSince(chargingSince!) > 60, cur.km > 0 { finishTrip() }; return }   // neue Fahrt nach dem Laden
         chargingSince = nil
-        guard let sp = speed, let p = power else { return }
+        // Fehlt ein Messwert kurz (langsame Abfrage), gilt der letzte Wert bis zu 6 s weiter – sonst gehen Strecke und Energie verloren
+        if let s0 = speed, let p0 = power { lastTripSample = (s0, p0, now) }
+        guard let ls = lastTripSample, now.timeIntervalSince(ls.t) <= 6 else { return }
+        let sp = ls.sp, p = ls.p
         // Start der Fahrt = erstes echtes Fahren (> 1 km/h); Rauschen im Stand davor zählt nicht
         if cur.movingSec == 0 && sp > 1 { cur.km = 0; cur.kWh = 0; cur.regenKWh = 0; cur.maxSpeed = 0; cur.effSum = 0; cur.effN = 0; cur.start = now; cur.socStart = soc; cur.odoStart = odoDirty ? nil : odoStanding; cur.odoEnd = nil; cur.kmIntegrated = nil; cur.kmCorrected = nil }
         if sp > 1 { odoDirty = true }
@@ -143,7 +147,7 @@ final class OBDSession: ObservableObject {
         }
         cur.maxSpeed = max(cur.maxSpeed, sp)
         if sp >= 20, let e = lastEff { cur.effSum += Double(e); cur.effN += 1 }
-        if let sc = soc { cur.socEnd = sc }
+        if let sc = soc { cur.socEnd = sc; if cur.socStart == nil { cur.socStart = sc } }
         cur.end = now
     }
 
