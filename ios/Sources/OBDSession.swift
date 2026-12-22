@@ -86,7 +86,8 @@ final class OBDSession: ObservableObject {
     private func setStatus(_ s: String) { if status != s { status = s } }
     @Published var cellsVisible = false
     @Published var haStatus = "–"
-    private var haInFlight: Set<Data> = []
+    private var haSending = false
+    static let shared = OBDSession()          // eine Sitzung für Ansicht, App-Start im Hintergrund und Kurzbefehl
     @Published var tempVisible = false
 
     // Eco-Tempo + Straßentyp
@@ -126,7 +127,20 @@ final class OBDSession: ObservableObject {
     var lastChargeTick = Date()
     var lastChargeSample = Date.distantPast
     var chargeSampleInterval: TimeInterval = 10     // verdoppelt sich, wenn die Ladekurve voll ist
-    var chargeOfflineSince: Date?
+    var chargeIdleSince: Date?, chargeIdleLast = Date.distantPast      // „lädt nicht“ zählt nur, solange das Auto antwortet
+    // Lückenerkennung: zuletzt gesehene Werte, um Ladungen nachzutragen, die ohne Verbindung liefen
+    var seen: LastSeen? = OBDSession.load("id7seen")
+    private var parked: TripRecord? = OBDSession.load("id7parkTrip")    // Fahrt vor der Lücke, bis entschieden ist, ob geladen wurde
+    private var reconSince: Date?
+    var reconciling: Bool { reconSince != nil }
+    private var lastLive = Date.distantPast
+    private var lastContactTick = Date()
+    private var refreshAll = false
+    var simulating = false                    // nur Debug (-sim-gap): nichts speichern
+    var linkUp: Bool { link.state == .ready || simulating }
+    static func load<T: Decodable>(_ key: String) -> T? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
     private var chargingSince: Date?
     private var offlineSince: Date?
     private var lastEff: Int?
@@ -135,27 +149,176 @@ final class OBDSession: ObservableObject {
     func resetTrip() { finishTrip() }
     /// Beendet die laufende Fahrt; ab 0,5 km wird sie im Fahrtenprotokoll gespeichert.
     func finishTrip() {
+        unparkTrip()
         if !odoDirty, let o = odoStanding, cur.odoStart != nil { cur.odoEnd = o }
-        cur.reconcileWithOdometer()
-        cur.repairStart()
-        if cur.km >= 0.5, cur.movingSec >= 60 { trips.add(cur); sendTripToHA(cur) }
+        store(cur)
         cur = TripRecord(); saveTrip()
     }
+    private func store(_ trip: TripRecord) {
+        var t = trip
+        t.reconcileWithOdometer()
+        t.repairStart()
+        if t.km >= 0.5, t.movingSec >= 60 { trips.add(t); sendTripToHA(t) }
+    }
+    /// Nach einer Lücke: bisherige Fahrt beiseitelegen. Wurde geladen, ist sie beendet, sonst geht sie weiter.
+    private func parkTrip() {
+        lastTripSample = nil
+        guard cur.km > 0 else { return }
+        var t = cur
+        if !odoDirty, let o = odoStanding, t.odoStart != nil { t.odoEnd = o }
+        parked = parked.map { Self.mergeTrips($0, t) } ?? t
+        cur = TripRecord(); saveTrip(); saveParked()
+    }
+    private func unparkTrip() {
+        guard let p = parked else { return }
+        cur = cur.movingSec > 0 ? Self.mergeTrips(p, cur) : p
+        parked = nil; saveTrip(); saveParked()
+    }
+    private func splitParkedTrip(moved: Bool?) {
+        guard var p = parked else { return }
+        parked = nil; saveParked()
+        if p.odoEnd == nil, p.odoStart != nil, moved == false, cur.movingSec == 0, let o = odoStanding { p.odoEnd = o }
+        store(p)
+    }
+    private func saveParked() {
+        guard !simulating else { return }
+        if let p = parked, let d = try? JSONEncoder().encode(p) { UserDefaults.standard.set(d, forKey: "id7parkTrip") }
+        else { UserDefaults.standard.removeObject(forKey: "id7parkTrip") }
+    }
+    nonisolated static func mergeTrips(_ a: TripRecord, _ b: TripRecord) -> TripRecord {
+        var t = a
+        t.km += b.km; t.kWh += b.kWh; t.regenKWh += b.regenKWh; t.movingSec += b.movingSec
+        t.maxSpeed = max(a.maxSpeed, b.maxSpeed)
+        t.effSum += b.effSum; t.effN += b.effN
+        if let s = b.tempSum, let n = b.tempSec { t.tempSum = (t.tempSum ?? 0) + s; t.tempSec = (t.tempSec ?? 0) + n }
+        if let r = b.roadSec { t.roadSec = (t.roadSec ?? [:]).merging(r, uniquingKeysWith: +) }
+        if b.movingSec > 0 { t.end = b.end; t.socEnd = b.socEnd ?? a.socEnd; t.odoEnd = b.odoEnd }
+        return t
+    }
+    private var openTripEnd: Date? { parked?.end ?? (cur.km > 0 ? cur.end : nil) }
     private var savedTrip: TripRecord?
     private func saveTrip() {
-        guard cur != savedTrip, let d = try? JSONEncoder().encode(cur) else { return }
+        guard !simulating, cur != savedTrip, let d = try? JSONEncoder().encode(cur) else { return }
         UserDefaults.standard.set(d, forKey: "id7curTrip"); savedTrip = cur
     }
+
+    // MARK: Lücken (Telefon weg, App angehalten, Auto schläft)
+
+    private func saveSeen() {
+        guard !simulating, let s = seen, let d = try? JSONEncoder().encode(s) else { return }
+        UserDefaults.standard.set(d, forKey: "id7seen")
+    }
+    /// Läuft jede Sekunde vor Fahrt- und Ladeerfassung: merkt sich die letzten Werte und erkennt Lücken ab 90 s.
+    private func contactTick() {
+        let now = Date(); let dt = max(0, min(8, now.timeIntervalSince(lastContactTick))); lastContactTick = now
+        guard linkUp, let sp = speed, power != nil else { return }
+        if reconSince != nil, now.timeIntervalSince(lastLive) > 60 { reconSince = nil }
+        lastLive = now
+        guard var s = seen else {
+            // erster Start nach dem Update: ohne Ankerwerte lässt sich eine alte offene Ladung nicht ergänzen
+            if let c = curCharge, now.timeIntervalSince(c.end) > 600 { finishCharge() }
+            var f = LastSeen(t: now); updateAnchors(&f); seen = f; return
+        }
+        if s.t.timeIntervalSince(now) > 60 { s = LastSeen(t: now) }      // Uhr wurde zurückgestellt: Zeitstempel unbrauchbar
+        if reconSince == nil, now.timeIntervalSince(s.t) > 90 {
+            reconSince = now
+            parkTrip()
+            odoStanding = nil; odoDirty = false      // Kilometerstand und alle Werte neu lesen
+            refreshAll = true
+            saveSeen()
+        }
+        if let r = reconSince {
+            // Ankerwerte bleiben stehen, bis Ladestand (und möglichst Energieinhalt) neu gelesen sind
+            let fresh = r.addingTimeInterval(-30)
+            let socFresh = (values["soc"]?.t ?? .distantPast) > fresh
+            let eFresh = (values["energy"]?.t ?? .distantPast) > fresh
+            if let sn = soc, sn > 0, socFresh, eFresh || now.timeIntervalSince(r) > 45 {
+                resolveGap(s, soc: sn, energy: eFresh ? energyKWh : nil, since: r)
+            } else if now.timeIntervalSince(r) > 120 {
+                unparkTrip()
+            } else { return }
+            reconSince = nil
+            s = LastSeen(t: now)
+            updateAnchors(&s)
+            seen = s; saveSeen(); saveCharge()
+            return
+        }
+        s.t = now
+        if let o = odoStanding, !odoDirty { s.odo = o; s.kmSinceOdo = 0 } else { s.kmSinceOdo += sp * dt / 3600 }
+        updateAnchors(&s)
+        seen = s
+    }
+    private func updateAnchors(_ s: inout LastSeen) {
+        let recent = Date().addingTimeInterval(-60)
+        let id = curCharge?.id, kWh = curCharge?.kWh ?? 0
+        if let e = values["soc"], let v = soc, v > 0, e.t > (s.soc?.t ?? recent) { s.soc = SeenAnchor(v: v, t: e.t, chargeID: id, chargeKWh: kWh) }
+        if let e = values["energy"], let v = energyKWh, v > 0, e.t > (s.energy?.t ?? recent) { s.energy = SeenAnchor(v: v, t: e.t, chargeID: id, chargeKWh: kWh) }
+        if let o = odoStanding, !odoDirty { s.odo = o; s.kmSinceOdo = 0 }
+    }
+    private func resolveGap(_ s: LastSeen, soc socNow: Double, energy: Double?, since r: Date) {
+        var moved: Bool?
+        if let old = s.odo, let o = values["odo"], o.t > r.addingTimeInterval(-30) { moved = o.v - old - s.kmSinceOdo > 2 + 0.05 * s.kmSinceOdo }
+        var k: Double?
+        let saw = curCharge != nil
+        // Kilometerstand nicht lesbar, aber das Auto fährt schon: strengere Schwelle (Rekuperation bergab)
+        let drove: Bool? = moved ?? (!saw && ((speed ?? 0) > 1 || cur.movingSec > 0) ? true : nil)
+        let fell = s.soc.map { socNow < $0.v - 1 } ?? false
+        if let a = s.soc {
+            let live = TripStats.usableCapacity(live: energy, soc: socNow, trips: trips.trips)
+            if let c = live, !simulating { UserDefaults.standard.set(c, forKey: "id7cap") }
+            let stored = UserDefaults.standard.double(forKey: "id7cap")
+            let cap = live ?? (stored > 0 ? stored : 77)
+            // was nach dem Anker schon live gemessen wurde, zählt nicht doppelt
+            func measured(_ x: SeenAnchor) -> Double { max(0, (curCharge?.kWh ?? 0) - (x.chargeID != nil && x.chargeID == curCharge?.id ? x.chargeKWh : min(0, x.chargeKWh))) }
+            let e = s.energy.flatMap { a.t.timeIntervalSince($0.t) < 300 ? $0 : nil }
+            k = Self.gapEnergy(socA: a.v, socB: socNow, eA: e?.v, eB: energy, cap: cap,
+                               measuredSoc: measured(a), measuredE: e.map { measured($0) } ?? 0, moved: drove, sawCharging: saw)
+        }
+        chargeIdleSince = nil
+        guard let add = k, let a = s.soc else {
+            unparkTrip()
+            // dazwischen gefahren oder verbraucht: was jetzt lädt, ist ein neuer Vorgang
+            if curCharge != nil && (!charging || moved == true || fell) { finishCharge() }
+            return
+        }
+        splitParkedTrip(moved: moved)        // Fahrt zuerst, dann die Ladung
+        if moved == true { finishCharge() }  // an einem anderen Ort geladen: eigener Vorgang (AC/DC nicht vermischen)
+        let now = Date()
+        let same = curCharge != nil
+        var c = curCharge ?? ChargeRecord()
+        if !same { c.start = s.t; c.socStart = a.v; chargeSampleInterval = 10 }
+        let hours = max(60, now.timeIntervalSince(s.t)) / 3600
+        c.kWh += add
+        c.estKWh = (c.estKWh ?? 0) + add
+        c.end = now
+        c.socEnd = max(c.socEnd ?? socNow, socNow)
+        c.timeUncertain = c.timeUncertain == true || !(same && charging)
+        if (add - 1) / hours > 11.5 { c.dcHint = true }       // mehr schafft Wechselstrom nicht (1 kWh Reserve für die Messauflösung bei kurzen Lücken)
+        curCharge = c
+        if !charging { finishCharge() }
+    }
+
+    /// Ladung gespeichert, bevor neue Ankerwerte kamen: was nach dem Anker gemessen wurde, als negativen Wert merken (sonst zählt es bei der nächsten Lücke doppelt)
+    func carryMeasured(_ c: ChargeRecord) {
+        guard var s = seen else { return }
+        func carry(_ x: SeenAnchor) -> SeenAnchor {
+            SeenAnchor(v: x.v, t: x.t, chargeID: nil, chargeKWh: (x.chargeID == c.id ? x.chargeKWh : min(0, x.chargeKWh)) - c.kWh)
+        }
+        if let x = s.soc { s.soc = carry(x) }
+        if let x = s.energy { s.energy = carry(x) }
+        seen = s; saveSeen()
+    }
+
     private func tripTick() {
         let now = Date(); let dt = max(0, min(8, now.timeIntervalSince(lastTripTick))); lastTripTick = now
-        if cur.km > 0, now.timeIntervalSince(cur.end) > 1800 { finishTrip() }                    // liegen gebliebene Fahrt (z. B. App war beendet)
-        if link.state != .ready {
+        if let e = openTripEnd, now.timeIntervalSince(e) > 1800 { finishTrip() }                  // liegen gebliebene Fahrt (z. B. App war beendet)
+        if !linkUp {
             if offlineSince == nil { offlineSince = now }
-            if cur.km > 0, now.timeIntervalSince(offlineSince!) > 600 { finishTrip() }       // Auto aus / Adapter weg
+            if openTripEnd != nil, now.timeIntervalSince(offlineSince!) > 600 { finishTrip() }       // Auto aus / Adapter weg
             return
         }
         offlineSince = nil
-        if charging { if chargingSince == nil { chargingSince = now }; if now.timeIntervalSince(chargingSince!) > 60, cur.km > 0 { finishTrip() }; return }   // neue Fahrt nach dem Laden
+        if charging { if chargingSince == nil { chargingSince = now }; if now.timeIntervalSince(chargingSince!) > 60, openTripEnd != nil { finishTrip() }; return }   // neue Fahrt nach dem Laden
         chargingSince = nil
         // Fehlt ein Messwert kurz (langsame Abfrage), gilt der letzte Wert bis zu 6 s weiter – sonst gehen Strecke und Energie verloren
         if let s0 = speed, let p0 = power { lastTripSample = (s0, p0, now) }
@@ -163,7 +326,7 @@ final class OBDSession: ObservableObject {
         let sp = ls.sp, p = ls.p
         // Start der Fahrt = erstes echtes Fahren (> 1 km/h); Rauschen im Stand davor zählt nicht
         if cur.movingSec == 0 && sp > 1 { cur.km = 0; cur.kWh = 0; cur.regenKWh = 0; cur.maxSpeed = 0; cur.effSum = 0; cur.effN = 0; cur.start = now; cur.socStart = soc; cur.odoStart = odoDirty ? nil : odoStanding; cur.odoEnd = nil; cur.kmIntegrated = nil; cur.kmCorrected = nil }
-        if sp > 1 { odoDirty = true }
+        if sp > 1 { odoDirty = true; cur.odoEnd = nil }      // Endstand aus einer Lücke gilt nicht mehr, sobald es weitergeht
         cur.km += sp * dt / 3600
         cur.kWh += p * dt / 3600
         if p < 0 { cur.regenKWh += -p * dt / 3600 }
@@ -216,6 +379,8 @@ final class OBDSession: ObservableObject {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-demo") { startDemo() }
         if ProcessInfo.processInfo.arguments.contains("-demo-trips") { seedDemoCharge() }
+        if ProcessInfo.processInfo.arguments.contains("-selftest") { Self.selfTest() }
+        if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-sim-gap"), i + 1 < ProcessInfo.processInfo.arguments.count { startSim(ProcessInfo.processInfo.arguments[i + 1]) }
         #endif
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -363,6 +528,49 @@ final class OBDSession: ObservableObject {
     }
     #endif
 
+    #if DEBUG
+    /// Nur Debug („-sim-gap charge|charging|trip|short|downhill|fragment“): Zustand vor einer Lücke setzen, dann Werte wie vom Auto liefern
+    private func startSim(_ name: String) {
+        simulating = true
+        let now = Date()
+        let isCharge = name == "charge" || name == "charging"
+        let gap: TimeInterval = isCharge ? 8 * 3600 : name == "trip" ? 1200 : name == "fragment" ? 3600 : 300
+        let t0 = now.addingTimeInterval(-gap)
+        let socOld: Double = isCharge ? 10 : name == "fragment" ? 50 : 10
+        let socNew: Double = isCharge ? 81 : name == "short" ? 10 : name == "downhill" ? 14 : 60
+        cur = TripRecord(); parked = nil; curCharge = nil
+        var anchorID: UUID?, anchorKWh = 0.0
+        if isCharge {
+            var c = ChargeRecord()
+            c.start = t0.addingTimeInterval(-120); c.end = t0; c.socStart = 9; c.socEnd = 10; c.kWh = 0.33; c.peakKW = 10.3
+            curCharge = c; anchorID = c.id; anchorKWh = c.kWh
+        } else if name == "fragment" {
+            var c = ChargeRecord()
+            c.start = t0.addingTimeInterval(-3600); c.end = t0; c.socStart = 30; c.socEnd = 50; c.kWh = 15.4; c.peakKW = 10.5
+            charges.add(c, tripStarts: [])
+        } else {
+            var t = TripRecord()
+            t.start = t0.addingTimeInterval(-4500); t.end = t0; t.km = 120; t.kWh = 24; t.movingSec = 4300; t.maxSpeed = 130
+            t.socStart = 41; t.socEnd = socOld; t.odoStart = 880
+            cur = t
+        }
+        seen = LastSeen(t: t0, soc: SeenAnchor(v: socOld, t: t0, chargeID: anchorID, chargeKWh: anchorKWh),
+                        energy: SeenAnchor(v: socOld * 0.77, t: t0, chargeID: anchorID, chargeKWh: anchorKWh), odo: 1000, kmSinceOdo: 0)
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            while !Task.isCancelled {
+                guard let self else { return }
+                let d = Date()
+                let odo: Double = name == "downhill" ? 1015 : 1000
+                self.values["speed"] = (0, d); self.values["voltage"] = (400, d); self.values["current"] = (name == "charging" ? -26.25 : 0, d)
+                self.values["soc"] = (socNew, d); self.values["energy"] = (socNew * 0.77, d); self.values["odo"] = (odo, d)
+                self.odoStanding = odo; self.odoDirty = false
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+    #endif
+
     // MARK: Eco-Tempo (jede Sekunde)
 
     private let live = LiveActivityManager()
@@ -373,7 +581,9 @@ final class OBDSession: ObservableObject {
         let cs = TachoAttributes.ContentState(
             speed: speed.map { Int($0.rounded()) }, power: power.map { ($0 * 10).rounded() / 10 },
             soc: soc.map { Int($0.rounded()) }, rangeKm: rangeKm.map { Int($0.rounded()) },
-            hint: hint, delta: delta, eff: st.eff, ecoSpeed: st.vopt, connected: link.state == .ready && !sleeping)
+            hint: hint, delta: delta, eff: st.eff, ecoSpeed: st.vopt, connected: link.state == .ready && !sleeping,
+            cons: cur.avgCons.map { ($0 * 10).rounded() / 10 },
+            fast: charging ? power.map { Int((-$0).rounded()) } : fastChargeEstimate, charging: charging)
         lastEff = st.eff
         live.update(cs, appActive: UIApplication.shared.applicationState == .active)
     }
@@ -381,12 +591,13 @@ final class OBDSession: ObservableObject {
     private func tick() {
         tickCount += 1
         pushLive()
+        contactTick()
         tripTick()
         learnCharge()
         checkLowSoc()
         chargeTick()
         updateLinkStats()
-        if tickCount % 10 == 0 { saveTrip() }
+        if tickCount % 10 == 0 { saveTrip(); saveCharge(); saveSeen() }
         if tickCount % 300 == 0 { retryPendingHA() }     // z. B. erst nach dem Einbuchen ins Heim-WLAN erreichbar
         locator.setActive(locator.enabled && link.state == .ready && !sleeping && UIApplication.shared.applicationState == .active)
         locator.housekeeping()
@@ -691,6 +902,16 @@ final class OBDSession: ObservableObject {
         return odoStanding == nil || odoDirty
     }
 
+    /// Für den Kurzbefehl „Auto verbinden“: Abfrage wecken und kurz warten, damit die Bluetooth-Antworten die App wach halten
+    func reconnect() async {
+        wake()
+        if link.state != .ready && link.state != .connecting { link.startAuto() }
+        for _ in 0..<15 {
+            if link.state == .ready && !sleeping { return }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+
     // MARK: Schleife
 
     func startLoop() {
@@ -719,6 +940,7 @@ final class OBDSession: ObservableObject {
             var quietSince: Date?
             wakeRequest = false
             while !Task.isCancelled {
+                if refreshAll { refreshAll = false; cycle = 0; skip = [:] }      // nach einer Lücke alles sofort lesen
                 cycle += 1
                 var got = 0
                 if dtcJob { dtcJob = false; try await dtcScan(); group = ""; skip = [:] }
@@ -778,8 +1000,9 @@ final class OBDSession: ObservableObject {
                     if quietSince == nil { quietSince = Date() }
                     if sleepMode != 2, !dtcJob, !scanBusy, let q = quietSince, Date().timeIntervalSince(q) > 90 {
                         // Ergebnisse sofort speichern und senden, nicht erst beim nächsten Aufwachen
-                        if cur.km > 0 { finishTrip() }
-                        if curCharge != nil { finishCharge() }
+                        if openTripEnd != nil { finishTrip() }
+                        // eine Ladung nur beenden, wenn ihr Ende wirklich gesehen wurde – sonst offen lassen und später ergänzen
+                        if curCharge != nil, let i = chargeIdleSince, chargeIdleLast.timeIntervalSince(i) >= 20 { finishCharge() }
                         sleeping = true; setStatus("Auto schläft – Abfrage pausiert")
                         defer { sleeping = false }          // auch bei Abbruch oder Fehler während des Schlafens
                         let woke = try await sleepUntilWake()
@@ -842,22 +1065,24 @@ extension OBDSession {
         if let body = try? JSONSerialization.data(withJSONObject: d) { postToHA(body, queued: false) }
     }
 
-    /// Noch nicht bestätigte Ergebnisse (höchstens 20), bleiben bis zu einer 2xx-Antwort gespeichert
+    /// Noch nicht bestätigte Ergebnisse (höchstens 50), bleiben bis zu einer 2xx-Antwort gespeichert
     private var haQueue: [Data] {
         get { UserDefaults.standard.array(forKey: Self.haQueueKey) as? [Data] ?? [] }
-        set { UserDefaults.standard.set(Array(newValue.suffix(20)), forKey: Self.haQueueKey) }
+        set { UserDefaults.standard.set(Array(newValue.suffix(50)), forKey: Self.haQueueKey) }
     }
     func queueForHA(_ d: [String: Any]) {
-        guard haURL != nil, let body = try? JSONSerialization.data(withJSONObject: d) else { return }
+        guard !simulating, haURL != nil, let body = try? JSONSerialization.data(withJSONObject: d) else { return }
         haQueue.append(body)
+        retryPendingHA()
+    }
+    /// Streng der Reihe nach, immer nur ein Ergebnis unterwegs – sonst überschreibt ein altes die „letzte Fahrt/Ladung“
+    func retryPendingHA() {
+        guard !haSending, haURL != nil, let body = haQueue.first else { return }
+        haSending = true
         postToHA(body, queued: true)
     }
-    func retryPendingHA() {
-        for body in haQueue { postToHA(body, queued: true, isRetry: true) }
-    }
-    private func postToHA(_ body: Data, queued: Bool, isRetry: Bool = false) {
+    private func postToHA(_ body: Data, queued: Bool) {
         guard let url = haURL else { return }
-        if queued { guard haInFlight.insert(body).inserted else { return } }     // nie doppelt gleichzeitig
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = body
         let bg = HABackgroundTask()
@@ -866,18 +1091,18 @@ extension OBDSession {
             let ok = (200..<300).contains(code)
             let error = err?.localizedDescription ?? "HTTP \(code)"
             Task { @MainActor [weak self] in
-                self?.finishedHA(body, queued: queued, isRetry: isRetry, error: ok ? nil : error)
+                self?.finishedHA(body, queued: queued, error: ok ? nil : error)
                 bg.end()
             }
         }.resume()
     }
-    private func finishedHA(_ body: Data, queued: Bool, isRetry: Bool, error: String?) {
+    private func finishedHA(_ body: Data, queued: Bool, error: String?) {
         if queued {
-            haInFlight.remove(body)
-            if error == nil { haQueue.removeAll { $0 == body } }
+            haSending = false
+            if error == nil { var q = haQueue; if let i = q.firstIndex(of: body) { q.remove(at: i); haQueue = q } }
         }
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         haStatus = error.map { "Fehler \(f.string(from: Date())): " + $0 } ?? "Gesendet \(f.string(from: Date())) ✓"
-        if error == nil && !isRetry { retryPendingHA() }         // Verbindung steht: Liegengebliebenes nachholen
+        if error == nil { retryPendingHA() }         // Verbindung steht: nächstes Ergebnis
     }
 }

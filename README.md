@@ -22,7 +22,7 @@ Bei anderen Modellen können Werte fehlen oder falsch sein. Manche Werte sind am
 (Kommentare im Quelltext). Die Ladeleistung ist eine Schätzung.
 
 ## iPhone-App selbst bauen
-Du brauchst einen Mac mit Xcode, ein iPhone ab iOS 17 und eine Apple-ID.
+Du brauchst einen Mac mit Xcode, ein iPhone ab iOS 17 (Live-Aktivität und CarPlay-Anzeige ab iOS 18) und eine Apple-ID.
 
 1. `ios/ID7Tacho.xcodeproj` in Xcode öffnen.
 2. Bei beiden Targets (App und Widget) unter *Signing & Capabilities* das eigene Team wählen.
@@ -38,7 +38,7 @@ Ihr Funktionsumfang kann von der iPhone-App abweichen.
 
 ## Datenschutz
 Fahrten bleiben auf dem Gerät. Ist im Tab „Adapter“ die Straßentyp-Erkennung eingeschaltet, gehen während der
-Fahrt grobe Kachel-Koordinaten (etwa 1 km) ohne Kennung an overpass-api.de; der Server sieht dabei die IP-Adresse.
+Fahrt grobe Kachel-Koordinaten (etwa 2 km) ohne Kennung an overpass-api.de; der Server sieht dabei die IP-Adresse.
 
 ## Lade-App
 Die Warnung bei niedrigem Ladestand kann eine Lade-App öffnen. Voreingestellt ist ein Kurzbefehl namens

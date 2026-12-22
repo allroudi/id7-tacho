@@ -17,11 +17,47 @@ struct ChargeRecord: Codable, Identifiable, Equatable {
     var tempMax: Double?
     var curve: [[Double]]?     // [Ladestand %, kW] etwa alle 10 s, bei sehr langen Ladungen seltener
 
+    // nachgetragen (optional, damit alte charges.json weiter lädt)
+    var estKWh: Double?        // davon aus Energieinhalt/Ladestand berechnet
+    var timeUncertain: Bool?   // Beginn/Ende nicht gesehen
+    var dcHint: Bool?
+    var activeSec: Double?     // Dauer zusammengeführter Teile (ohne die Pausen dazwischen)
+
     static let dcThreshold = 16.0
-    var isDC: Bool { peakKW >= Self.dcThreshold }
+    var isDC: Bool { dcHint ?? (peakKW >= Self.dcThreshold) }
     var typeName: String { isDC ? "DC" : "AC" }
-    var duration: TimeInterval { end.timeIntervalSince(start) }
-    var avgKW: Double? { duration > 60 ? kWh / (duration / 3600) : nil }
+    var isEstimated: Bool { (estKWh ?? 0) > 0 }
+    var kindUncertain: Bool { dcHint == nil && peakKW <= 0 }
+    var duration: TimeInterval { activeSec ?? end.timeIntervalSince(start) }
+    var knownDuration: TimeInterval? { timeUncertain == true ? nil : duration }
+    var avgKW: Double? { knownDuration.flatMap { $0 > 60 ? kWh / ($0 / 3600) : nil } }
+    var durText: String { knownDuration.map { tripDur($0) } ?? "Zeit unbekannt" }
+    var typeLabel: String { kindUncertain ? "AC?" : typeName }
+    var kWhText: String { (isEstimated ? "≈ " : "") + fmt(kWh, 1) + " kWh" }
+    var peakText: String { peakKW > 0 ? (isEstimated ? "max ≥ " : "max ") + fmt(peakKW, 0) + " kW" : "max –" }
+
+    /// Zwei Teile desselben Ladevorgangs (Verbindung zwischendurch weg) zusammenführen; nil = zwei Vorgänge
+    static func merged(_ a: ChargeRecord, _ b: ChargeRecord, tripStarts: [Date]) -> ChargeRecord? {
+        let gap = b.start.timeIntervalSince(a.end)
+        guard b.start >= a.start, gap < 12 * 3600,
+              !tripStarts.contains(where: { $0 > a.end.addingTimeInterval(-60) && $0 < b.start }),
+              let se = a.socEnd, let ss = b.socStart, ss >= se - 2,
+              a.kindUncertain || b.kindUncertain || a.isDC == b.isDC else { return nil }
+        var m = a
+        m.end = b.end; m.socEnd = b.socEnd ?? a.socEnd
+        m.kWh += b.kWh
+        if a.estKWh != nil || b.estKWh != nil { m.estKWh = (a.estKWh ?? 0) + (b.estKWh ?? 0) }
+        m.activeSec = a.duration + b.duration
+        m.peakKW = max(a.peakKW, b.peakKW)
+        m.tempStart = a.tempStart ?? b.tempStart
+        m.tempMax = [a.tempMax, b.tempMax].compactMap { $0 }.max()
+        if a.timeUncertain == true || b.timeUncertain == true { m.timeUncertain = true }
+        if a.dcHint == true || b.dcHint == true { m.dcHint = true }
+        var cv = (a.curve ?? []) + (b.curve ?? [])
+        while cv.count > 720 { cv = stride(from: 0, to: cv.count, by: 2).map { cv[$0] } }
+        m.curve = cv.isEmpty ? nil : cv
+        return m
+    }
 }
 
 extension Color {
@@ -37,6 +73,7 @@ final class ChargeStore: ObservableObject {
 
     init() {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-sim-gap") { isDemo = true; return }
         if ProcessInfo.processInfo.arguments.contains("-demo-charges") {
             isDemo = true
             charges = Self.demoCharges()      // nie speichern
@@ -48,8 +85,9 @@ final class ChargeStore: ObservableObject {
             else { try? d.write(to: url.deletingLastPathComponent().appendingPathComponent("charges.corrupt.json"), options: .atomic) }
         }
     }
-    func add(_ c: ChargeRecord) {
-        charges.insert(c, at: 0)
+    func add(_ c: ChargeRecord, tripStarts: [Date]) {
+        if let last = charges.first, let m = ChargeRecord.merged(last, c, tripStarts: tripStarts) { charges[0] = m }
+        else { charges.insert(c, at: 0) }
         if charges.count > 500 { charges.removeLast(charges.count - 500) }
         save()
     }
@@ -65,11 +103,11 @@ final class ChargeStore: ObservableObject {
     }
     var csv: String {
         let f = ISO8601DateFormatter()
-        var s = "Start;Ende;Art;kWh;Ladestand Start;Ladestand Ende;Spitze kW;Ø kW;Dauer min;Akkutemp. Start;Akkutemp. max\n"
+        var s = "Start;Ende;Art;kWh;Ladestand Start;Ladestand Ende;Spitze kW;Ø kW;Dauer min;Akkutemp. Start;Akkutemp. max;davon geschätzt kWh\n"
         func n(_ v: Double?, _ d: Int = 1) -> String { v.map { String(format: "%.\(d)f", $0).replacingOccurrences(of: ".", with: ",") } ?? "" }
         for c in charges.reversed() {
-            s += [f.string(from: c.start), f.string(from: c.end), c.typeName, n(c.kWh, 2), n(c.socStart), n(c.socEnd), n(c.peakKW), n(c.avgKW),
-                  n(c.duration / 60, 0), n(c.tempStart), n(c.tempMax)].joined(separator: ";") + "\n"
+            s += [f.string(from: c.start), f.string(from: c.end), c.typeName, n(c.kWh, 2), n(c.socStart), n(c.socEnd), c.peakKW > 0 ? n(c.peakKW) : "", n(c.avgKW),
+                  n(c.knownDuration.map { $0 / 60 }, 0), n(c.tempStart), n(c.tempMax), n(c.estKWh, 2)].joined(separator: ";") + "\n"
         }
         return s
     }
@@ -78,39 +116,60 @@ final class ChargeStore: ObservableObject {
 // MARK: - Auswertung
 
 struct ChargeStats {
-    struct Part { var n = 0; var kWh = 0.0; var seconds = 0.0; var peak = 0.0
-        var avgKW: Double? { seconds > 60 ? kWh / (seconds / 3600) : nil } }
+    struct Part { var n = 0; var kWh = 0.0; var timedKWh = 0.0; var seconds = 0.0; var peak = 0.0
+        var avgKW: Double? { seconds > 60 ? timedKWh / (seconds / 3600) : nil }
+        mutating func add(_ c: ChargeRecord) {
+            n += 1; kWh += c.kWh; peak = max(peak, c.peakKW)
+            if let d = c.knownDuration { timedKWh += c.kWh; seconds += d }
+        } }
     var ac = Part(), dc = Part()
     var total: Double { ac.kWh + dc.kWh }
     var dcShare: Double? { total > 0.1 ? dc.kWh / total : nil }
     var biggest: ChargeRecord?, fastest: ChargeRecord?, longest: ChargeRecord?
     init(_ cs: [ChargeRecord]) {
-        for c in cs {
-            if c.isDC { dc.n += 1; dc.kWh += c.kWh; dc.seconds += c.duration; dc.peak = max(dc.peak, c.peakKW) }
-            else { ac.n += 1; ac.kWh += c.kWh; ac.seconds += c.duration; ac.peak = max(ac.peak, c.peakKW) }
-        }
+        for c in cs { if c.isDC { dc.add(c) } else { ac.add(c) } }
         biggest = cs.max { $0.kWh < $1.kWh }
-        fastest = cs.max { $0.peakKW < $1.peakKW }
-        longest = cs.max { $0.duration < $1.duration }
+        fastest = cs.filter { $0.peakKW > 0 }.max { $0.peakKW < $1.peakKW }
+        longest = cs.filter { $0.knownDuration != nil }.max { $0.duration < $1.duration }
+    }
+}
+
+// MARK: - Lücken
+
+struct SeenAnchor: Codable { var v: Double; var t: Date; var chargeID: UUID?; var chargeKWh: Double }
+struct LastSeen: Codable { var t: Date; var soc: SeenAnchor?; var energy: SeenAnchor?; var odo: Double?; var kmSinceOdo = 0.0 }
+
+extension OBDSession {
+    /// Während einer Lücke geladene Energie in kWh; nil = nicht geladen. Der Ladestand muss deutlich gestiegen sein
+    /// (Rekuperation bergab, Neukalibrierung), der Energieinhalt allein genügt nie (er schwankt mit der Temperatur).
+    nonisolated static func gapEnergy(socA: Double, socB: Double, eA: Double?, eB: Double?, cap: Double,
+                                      measuredSoc: Double, measuredE: Double, moved: Bool?, sawCharging: Bool) -> Double? {
+        let rise = socB - socA
+        let need: Double
+        if sawCharging { need = moved == true ? 3 : 0.9 }
+        else if moved == nil { need = 5 }
+        else { need = moved == true ? 8 : 3 }
+        guard rise >= need else { return nil }
+        let expected = rise / 100 * cap
+        if let a = eA, let b = eB {
+            if (0.75...1.3).contains((b - a) / expected) { let k = b - a - measuredE; return k >= 0.3 ? k : nil }
+            if rise < 10 && !sawCharging { return nil }
+        }
+        let k = expected - measuredSoc
+        return k >= 0.3 ? k : nil
     }
 }
 
 // MARK: - Erfassung (läuft in OBDSession.tick)
 
 extension OBDSession {
-    /// Erfasst Ladevorgänge: Start bei Laden (Tempo < 1, Leistung ≤ −1,5 kW), Ende nach 2 min ohne Laden oder 5 min ohne Adapter.
+    /// Erfasst Ladevorgänge: Start bei Laden (Tempo < 1, Leistung ≤ −1,5 kW), Ende nach 2 min, in denen das Auto antwortet und nicht lädt.
+    /// Ohne Verbindung bleibt der Vorgang offen und wird beim nächsten Kontakt ergänzt (siehe contactTick).
     func chargeTick() {
         let now = Date(); let dt = max(0, min(3, now.timeIntervalSince(lastChargeTick))); lastChargeTick = now
-        if let c = curCharge, now.timeIntervalSince(c.end) > 600 { finishCharge(); return }   // liegen gebliebener Vorgang (App war beendet)
-        if link.state != .ready {
-            if curCharge != nil {
-                if chargeOfflineSince == nil { chargeOfflineSince = now }
-                if now.timeIntervalSince(chargeOfflineSince!) > 300 { finishCharge() }
-            }
-            return
-        }
-        chargeOfflineSince = nil
+        guard linkUp, !reconciling, speed != nil, power != nil else { return }
         if charging, let p = power {
+            chargeIdleSince = nil
             if curCharge == nil { chargeSampleInterval = 10 }
             var c = curCharge ?? ChargeRecord(start: now, end: now, socStart: soc, tempStart: batTemp)
             let kw = -p
@@ -130,33 +189,75 @@ extension OBDSession {
                 c.curve = cv
             }
             curCharge = c
-            if tickCount % 10 == 0 { saveCharge() }
-        } else if let c = curCharge, now.timeIntervalSince(c.end) > 120 {
-            finishCharge()
+        } else if curCharge != nil {
+            chargeIdleLast = now
+            if chargeIdleSince == nil { chargeIdleSince = now }
+            if now.timeIntervalSince(chargeIdleSince!) > 120 { finishCharge() }
         }
     }
     func finishCharge() {
-        if let c = curCharge, c.kWh >= 0.3, c.duration >= 120 { charges.add(c); sendChargeToHA(c) }
-        curCharge = nil
-        UserDefaults.standard.removeObject(forKey: "id7curCharge")
+        guard let c = curCharge else { return }
+        curCharge = nil; chargeIdleSince = nil
+        if !simulating { UserDefaults.standard.removeObject(forKey: "id7curCharge") }
+        guard c.kWh >= 0.3, c.duration >= 120 || c.isEstimated else { return }
+        carryMeasured(c)
+        charges.add(c, tripStarts: trips.trips.map { $0.start } + (cur.km >= 0.5 ? [cur.start] : []))
+        sendChargeToHA(c)          // nur diesen Teil senden, damit die Summen in Home Assistant stimmen
     }
     func saveCharge() {
+        guard !simulating else { return }
         if let c = curCharge, let d = try? JSONEncoder().encode(c) { UserDefaults.standard.set(d, forKey: "id7curCharge") }
     }
-    static func loadCurCharge() -> ChargeRecord? {
-        guard let d = UserDefaults.standard.data(forKey: "id7curCharge") else { return nil }
-        return try? JSONDecoder().decode(ChargeRecord.self, from: d)
-    }
+    static func loadCurCharge() -> ChargeRecord? { load("id7curCharge") }
     func sendChargeToHA(_ c: ChargeRecord) {
         guard haURL != nil else { return }
-        var d: [String: Any] = ["type": "charge", "charge": c.typeName, "start": ISO8601DateFormatter().string(from: c.start),
-                                "kWh": (c.kWh * 100).rounded() / 100, "peakKw": r1(c.peakKW), "minutes": Int((c.duration / 60).rounded())]
+        var d: [String: Any] = ["type": "charge", "id": c.id.uuidString, "charge": c.typeName, "start": ISO8601DateFormatter().string(from: c.start),
+                                "kWh": (c.kWh * 100).rounded() / 100]
+        if c.peakKW > 0 { d["peakKw"] = r1(c.peakKW) }
+        if let m = c.knownDuration { d["minutes"] = Int((m / 60).rounded()) }
         if let a = c.avgKW { d["avgKw"] = r1(a) }
         if let s = c.socStart { d["socStart"] = r1(s) }
         if let s = c.socEnd { d["socEnd"] = r1(s) }
+        if c.isEstimated { d["estimated"] = true; d["estimatedKWh"] = ((c.estKWh ?? 0) * 100).rounded() / 100 }
+        if c.kindUncertain { d["kindUncertain"] = true }
         queueForHA(d)
     }
 }
+
+// MARK: - Selbsttest (nur Debug, Startargument -selftest)
+
+#if DEBUG
+extension OBDSession {
+    static func selfTest() {
+        var fails: [String] = []
+        func check(_ ok: Bool, _ name: String) { if !ok { fails.append(name) } }
+        func gap(_ a: Double, _ b: Double, _ eA: Double?, _ eB: Double?, _ m: Double, _ moved: Bool?, _ saw: Bool) -> Double? {
+            gapEnergy(socA: a, socB: b, eA: eA, eB: eB, cap: 77, measuredSoc: m, measuredE: m, moved: moved, sawCharging: saw)
+        }
+        check(abs((gap(10, 81, 7.7, 62.4, 0, false, true) ?? 0) - 54.7) < 0.1, "lange Ladung")
+        check(abs((gap(10, 81, 7.7, 62.4, 0.3, false, true) ?? 0) - 54.4) < 0.1, "bereits gemessen")
+        check(gap(50, 52, nil, nil, 0, false, false) == nil, "+2 % im Stand")
+        check(gap(50, 54, nil, nil, 0, true, false) == nil, "+4 % gefahren")
+        check(gap(50, 55, 38.5, 38.6, 0, nil, false) == nil, "Energie unverändert")
+        check(abs((gap(40, 70, nil, nil, 0, nil, false) ?? 0) - 23.1) < 0.1, "+30 % ohne Energiewerte")
+        check(gap(60, 50, nil, nil, 0, false, false) == nil, "Ladestand fällt")
+        let old = #"[{"id":"6A0E1C2B-0000-4000-8000-00000000B001","start":0,"end":600,"kWh":2,"peakKW":10}]"#
+        check((try? JSONDecoder().decode([ChargeRecord].self, from: Data(old.utf8)))?.first?.isEstimated == false, "altes charges.json")
+        var a = TripRecord(); a.km = 10; a.kWh = 2; a.movingSec = 600; a.end = Date().addingTimeInterval(-600)
+        var b = TripRecord(); b.km = 5; b.kWh = 1; b.movingSec = 300
+        let t = mergeTrips(a, b)
+        check(t.km == 15 && t.kWh == 3 && t.id == a.id && t.end == b.end, "Fahrt zusammenführen")
+        var c1 = ChargeRecord(); c1.start = Date().addingTimeInterval(-7200); c1.end = c1.start.addingTimeInterval(1800); c1.socStart = 20; c1.socEnd = 30; c1.kWh = 8; c1.peakKW = 10
+        var c2 = c1; c2.id = UUID(); c2.start = c1.end.addingTimeInterval(900); c2.end = c2.start.addingTimeInterval(600); c2.socStart = 30; c2.socEnd = 35; c2.kWh = 4
+        check(ChargeRecord.merged(c1, c2, tripStarts: [])?.kWh == 12, "Teile zusammenführen")
+        check(ChargeRecord.merged(c1, c2, tripStarts: [c1.end.addingTimeInterval(300)]) == nil, "Fahrt dazwischen")
+        var y = TripRecord(); y.start = Date().addingTimeInterval(-30 * 3600); y.end = y.start.addingTimeInterval(3600); y.km = 400
+        var z = TripRecord(); z.start = Date().addingTimeInterval(-3600); z.end = Date()
+        check(JourneyStore.suggestion(trips: [z, y]).from <= y.start, "Reisevorschlag mit Übernachtung")
+        print(fails.isEmpty ? "SELFTEST OK" : "SELFTEST FAILED: " + fails.joined(separator: ", "))
+    }
+}
+#endif
 
 // MARK: - Demo (nur Debug, Startargument -demo-charges)
 
@@ -250,14 +351,14 @@ struct ChargesView: View {
                 }
                 if liveCharging { LiveChargeSection() }
                 if inRange.isEmpty && !liveCharging {
-                    Section { Text("Noch kein Ladevorgang aufgezeichnet. Die App erfasst jedes Laden, solange sie mit dem Adapter verbunden ist (Laden = Auto steht, Leistung negativ). AC oder DC wird aus der Spitzenleistung erkannt: bis 11 kW AC, darüber DC.").font(.footnote).foregroundStyle(.secondary) }
+                    Section { Text("Noch kein Ladevorgang aufgezeichnet. Die App misst das Laden, solange sie mit dem Adapter verbunden ist; ohne Verbindung geladene Energie wird beim nächsten Kontakt geschätzt (≈). AC oder DC wird aus der Spitzenleistung erkannt: bis 11 kW AC, darüber DC.").font(.footnote).foregroundStyle(.secondary) }
                 } else if !inRange.isEmpty {
                     kpiSection(st)
                     if shown.count >= 2 { chartSection(shown) }
                     recordsSection(st)
                     listSection(shown)
                     Section {
-                        ShareLink("Als CSV exportieren", item: store.csv)
+                        ShareLink("Als CSV exportieren", item: CSVFile(name: "Ladevorgaenge", text: store.csv), preview: SharePreview("Ladevorgaenge.csv"))
                         Button("Alle Ladevorgänge löschen", role: .destructive) { confirmClear = true }
                     }
                 }
@@ -311,9 +412,9 @@ struct ChargesView: View {
                 NavigationLink(value: c.id) {
                     HStack {
                         Circle().fill(kindColor(c.isDC)).frame(width: 10, height: 10)
-                        Text("\(Self.dayFmt.string(from: c.start)) · \(c.typeName)").font(.subheadline)
+                        Text("\(Self.dayFmt.string(from: c.start)) · \(c.typeLabel)").font(.subheadline)
                         Spacer()
-                        Text("\(fmt(c.kWh, 1)) kWh").font(.subheadline.weight(.semibold).monospacedDigit())
+                        Text(c.kWhText).font(.subheadline.weight(.semibold).monospacedDigit())
                     }
                 }
             } else {
@@ -324,7 +425,7 @@ struct ChargesView: View {
 
     private func recordsSection(_ st: ChargeStats) -> some View {
         Section("Rekorde") {
-            if let c = st.biggest { rec("battery.100.bolt", "Größte Ladung", c, "\(fmt(c.kWh, 1)) kWh") }
+            if let c = st.biggest { rec("battery.100.bolt", "Größte Ladung", c, c.kWhText) }
             if let c = st.fastest { rec("bolt.fill", "Höchste Leistung", c, "\(fmt(c.peakKW, 0)) kW") }
             if let c = st.longest { rec("clock", "Längste Ladung", c, dur(c.duration)) }
         }
@@ -333,7 +434,7 @@ struct ChargesView: View {
         NavigationLink(value: c.id) {
             HStack {
                 Image(systemName: icon).foregroundStyle(kindColor(c.isDC)).frame(width: 28)
-                VStack(alignment: .leading) { Text(title).font(.subheadline.weight(.semibold)); Text("\(Self.dayFmt.string(from: c.start)) · \(c.typeName)").font(.caption).foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text(title).font(.subheadline.weight(.semibold)); Text("\(Self.dayFmt.string(from: c.start)) · \(c.typeLabel)").font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Text(value).font(.headline.monospacedDigit())
             }
@@ -348,12 +449,12 @@ struct ChargesView: View {
                         HStack {
                             Circle().fill(kindColor(c.isDC)).frame(width: 10, height: 10)
                             Text(Self.dayFmt.string(from: c.start)).font(.subheadline.weight(.semibold))
-                            Text(c.typeName).font(.caption.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1)
+                            Text(c.typeLabel).font(.caption.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1)
                                 .background(kindColor(c.isDC).opacity(0.25), in: Capsule()).foregroundStyle(kindColor(c.isDC))
                             Spacer()
-                            Text("\(fmt(c.kWh, 1)) kWh").font(.subheadline.monospacedDigit()).foregroundStyle(kindColor(c.isDC))
+                            Text(c.kWhText).font(.subheadline.monospacedDigit()).foregroundStyle(kindColor(c.isDC))
                         }
-                        Text("\(fmt(c.socStart, 0)) → \(fmt(c.socEnd, 0)) % · \(dur(c.duration)) · max \(fmt(c.peakKW, 0)) kW\(c.avgKW.map { " · Ø \(fmt($0, 1)) kW" } ?? "")")
+                        Text("\(fmt(c.socStart, 0)) → \(fmt(c.socEnd, 0)) % · \(c.durText) · \(c.peakText)\(c.avgKW.map { " · Ø \(fmt($0, 1)) kW" } ?? "")")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -367,17 +468,28 @@ struct ChargesView: View {
 private struct LiveChargeSection: View {
     @EnvironmentObject var obd: OBDSession
     private func dur(_ s: TimeInterval) -> String { let m = Int(s / 60); return m >= 60 ? "\(m / 60) h \(m % 60) min" : "\(m) min" }
+    private static let timeFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f }()
     var body: some View {
         if let c = obd.curCharge {
-            Section("Lädt gerade") {
+            Section("Ladevorgang") {
+                VStack(alignment: .leading, spacing: 0) {          // eine Zeile: der Hinweis unten ist meist leer
                 HStack {
                     Image(systemName: c.isDC ? "bolt.fill" : "powerplug.fill").foregroundStyle(c.isDC ? Color.chargeDC : Color.chargeAC).font(.title2)
                     VStack(alignment: .leading) {
-                        Text("\(c.typeName) · \(fmt(c.kWh, 1)) kWh").font(.title3.weight(.semibold).monospacedDigit())
+                        Text("\(c.typeName) · \(c.kWhText)").font(.title3.weight(.semibold).monospacedDigit())
                         Text("\(dur(c.duration)) · Spitze \(fmt(c.peakKW, 1)) kW\(c.peakKW < ChargeRecord.dcThreshold ? " (Art vorläufig)" : "")").font(.footnote).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Text("\(fmt(c.socStart, 0)) → \(fmt(c.socEnd, 0)) %").font(.headline.monospacedDigit())
+                }
+                TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                    if ctx.date.timeIntervalSince(c.end) > 90 {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Laden zuletzt gesehen \(Self.timeFmt.string(from: c.end)) – wird ergänzt, sobald das Auto wieder erreichbar ist.").font(.footnote).foregroundStyle(.secondary)
+                            Button("Jetzt abschließen") { obd.finishCharge() }.buttonStyle(.bordered)
+                        }.padding(.top, 8)
+                    }
+                }
                 }
             }
         }
@@ -442,16 +554,16 @@ struct ChargeDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Self.f.string(from: c.start)).font(.subheadline).foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline) {
-                        Text("\(fmt(c.kWh, 1)) kWh").font(.system(size: 40, weight: .bold, design: .rounded)).foregroundStyle(col)
-                        Text(c.typeName).font(.headline).padding(.horizontal, 8).padding(.vertical, 2).background(col.opacity(0.25), in: Capsule()).foregroundStyle(col)
+                        Text(c.kWhText).font(.system(size: 40, weight: .bold, design: .rounded)).foregroundStyle(col)
+                        Text(c.typeLabel).font(.headline).padding(.horizontal, 8).padding(.vertical, 2).background(col.opacity(0.25), in: Capsule()).foregroundStyle(col)
                     }
                 }
                 HStack {
                     tile("\(fmt(c.socStart, 0)) → \(fmt(c.socEnd, 0)) %", "Ladestand")
-                    tile("\(Int(c.duration / 60)) min", "Dauer")
+                    tile(c.knownDuration.map { "\(Int($0 / 60)) min" } ?? "–", c.knownDuration == nil ? "Zeit unbekannt" : "Dauer")
                 }
                 HStack {
-                    tile("\(fmt(c.peakKW, 1)) kW", "Spitze")
+                    tile(c.peakKW > 0 ? "\(c.isEstimated ? "≥ " : "")\(fmt(c.peakKW, 1)) kW" : "–", "Spitze")
                     tile(c.avgKW.map { "\(fmt($0, 1)) kW" } ?? "–", "Ø Leistung")
                 }
                 if c.tempStart != nil || c.tempMax != nil {
@@ -459,6 +571,12 @@ struct ChargeDetailView: View {
                         tile(c.tempStart.map { "\(fmt($0, 0)) °C" } ?? "–", "Akku Start")
                         tile(c.tempMax.map { "\(fmt($0, 0)) °C" } ?? "–", "Akku max.")
                     }
+                }
+            }
+            if c.isEstimated {
+                Section {
+                    Text("Teilweise geschätzt: Das iPhone war beim Laden nicht verbunden. Energie aus Energieinhalt bzw. Ladestand berechnet.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             if let cv = c.curve, cv.count >= 2 {

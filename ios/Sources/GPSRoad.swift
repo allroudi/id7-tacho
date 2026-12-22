@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 import UIKit
 
-/// Straßentyp per GPS: OSM-Straßenkacheln (~1 km) werden einmal geladen und lokal abgeglichen.
+/// Straßentyp per GPS: OSM-Straßenkacheln (~2 km) werden einmal geladen und lokal abgeglichen.
 /// Gesendet wird nur der Kachelrahmen (keine Position, keine Kennung). Standard: AUS.
 enum OSMRoad {
     struct Way: Codable {
@@ -119,7 +119,7 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var lastMatch = Date.distantPast
     private var lastSpeedFix = Date.distantPast
     private var lastResult = ""
-    private let dLat = 0.01, dLon = 0.015
+    private let dLat = 0.02, dLon = 0.03          // ~2 km: auch bei Autobahntempo im Anfragelimit
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.urlCache = nil; c.httpCookieStorage = nil; c.httpShouldSetCookies = false
@@ -127,8 +127,8 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
         return URLSession(configuration: c)
     }()
     private lazy var cacheDir: URL = {
-        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("roadtiles2")
-        try? FileManager.default.removeItem(at: u.deletingLastPathComponent().appendingPathComponent("roadtiles"))
+        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("roadtiles3")
+        for old in ["roadtiles", "roadtiles2"] { try? FileManager.default.removeItem(at: u.deletingLastPathComponent().appendingPathComponent(old)) }
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }()
@@ -212,9 +212,9 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
         let tx = Int(floor(lon / dLon)), ty = Int(floor(lat / dLat))
         ensureTile(tx, ty)
         for k in tiles.keys where { let p = k.split(separator: "_").compactMap { Int($0) }; return p.count == 2 && (abs(p[0] - ty) > 2 || abs(p[1] - tx) > 2) }() { tiles[k] = nil }   // weit entfernte Kacheln aus dem Speicher
-        // Nachbarkachel vorladen, wenn der Rand näher als 150 m liegt (in Fahrtrichtung)
+        // Nachbarkachel vorladen, wenn der Rand näher als 400 m liegt (in Fahrtrichtung)
         let fx = lon / dLon - Double(tx), fy = lat / dLat - Double(ty)
-        let mx = 150 / (111_320 * cos(lat * .pi / 180) * dLon), my = 150 / (110_540 * dLat)
+        let mx = 400 / (111_320 * cos(lat * .pi / 180) * dLon), my = 400 / (110_540 * dLat)
         if l.course >= 0 {
             let s = sin(l.course * .pi / 180), c = cos(l.course * .pi / 180)
             if s > 0.3 && fx > 1 - mx { ensureTile(tx + 1, ty) }
@@ -223,7 +223,11 @@ final class RoadLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
             if c < -0.3 && fy < my { ensureTile(tx, ty - 1) }
         }
         var ways: [OSMRoad.Way] = []
-        for dx in -1...1 { for dy in -1...1 { if let w = tiles[key(tx + dx, ty + dy)] { ways += w } } }
+        // eigene Kachel und nur Nachbarn, deren Rand näher als 100 m liegt
+        let nx = mx / 4, ny = my / 4
+        let xs: [Int] = [0] + (fx < nx ? [-1] : []) + (fx > 1 - nx ? [1] : [])
+        let ys: [Int] = [0] + (fy < ny ? [-1] : []) + (fy > 1 - ny ? [1] : [])
+        for dx in xs { for dy in ys { if let w = tiles[key(tx + dx, ty + dy)] { ways += w } } }
         guard let m = OSMRoad.match(lat: lat, lon: lon, acc: l.horizontalAccuracy, course: l.course, speed: l.speed, ways: ways) else { return }
         let r = m.road
         lastMatch = Date()

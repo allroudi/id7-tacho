@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import UniformTypeIdentifiers
 
 // MARK: - Daten
 
@@ -173,6 +174,7 @@ final class TripStore: ObservableObject {
 
     init() {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-sim-gap") { isDemo = true; return }
         if ProcessInfo.processInfo.arguments.contains("-demo-trips") {
             isDemo = true
             trips = Self.demoTrips()      // nie speichern
@@ -215,6 +217,21 @@ final class TripStore: ObservableObject {
                   n(t.regenShare.map { $0 * 100 }, 0), n(t.odoStart, 0), n(t.odoEnd, 0), n(t.avgOutside, 1)].joined(separator: ";") + "\n"
         }
         return s
+    }
+}
+
+// MARK: - CSV als Datei teilen
+
+struct CSVFile: Transferable {
+    let name: String
+    let text: String
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .commaSeparatedText) { file in
+            let safe = file.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(safe + ".csv")
+            try Data(("\u{FEFF}" + file.text).utf8).write(to: url, options: .atomic)      // BOM: Excel erkennt Umlaute
+            return SentTransferredFile(url)
+        }
     }
 }
 
@@ -401,7 +418,7 @@ struct TripsView: View {
                 listSection(rangeTrips, st.avgCons ?? allAvg)
                 if !store.trips.isEmpty {
                     Section {
-                        ShareLink("Als CSV exportieren", item: store.csv)
+                        ShareLink("Als CSV exportieren", item: CSVFile(name: "Fahrten", text: store.csv), preview: SharePreview("Fahrten.csv"))
                         Button("Alle Fahrten löschen", role: .destructive) { confirmClear = true }
                     }
                 }

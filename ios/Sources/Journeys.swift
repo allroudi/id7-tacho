@@ -104,7 +104,10 @@ final class JourneyStore: ObservableObject {
         guard let newest = sorted.first else { return Journey(from: cal.startOfDay(for: Date())) }
         var oldest = newest
         for t in sorted.dropFirst() {
-            guard oldest.start.timeIntervalSince(t.end) < 14 * 3600, newest.start.timeIntervalSince(t.start) <= 14 * 86400 else { break }
+            // Übernachtung: bis 36 h Pause zählt noch dazu, wenn an dem Tag weit gefahren wurde (nicht beim täglichen Pendeln)
+            let pause = oldest.start.timeIntervalSince(t.end)
+            let dayKm = sorted.filter { cal.isDate($0.start, inSameDayAs: t.start) }.reduce(0.0) { $0 + $1.km }
+            guard pause < 14 * 3600 || (pause < 36 * 3600 && dayKm >= 150), newest.start.timeIntervalSince(t.start) <= 14 * 86400 else { break }
             oldest = t
         }
         var j = Journey(from: cal.startOfDay(for: oldest.start))
@@ -183,11 +186,12 @@ struct JourneyStats {
     var stops: Int { charges.count }
     var peakKW: Double? { charges.map { $0.peakKW }.max() }
 
-    init(legs: [TripRecord], allCharges: [ChargeRecord], skipped: [TripRecord] = []) {
+    init(legs: [TripRecord], allCharges: [ChargeRecord], skipped: [TripRecord] = [], nextStart: Date? = nil) {
         self.legs = legs
         var cs: [ChargeRecord] = []
         if let first = legs.first, let last = legs.last {
-            let a = first.start, b = last.end
+            // auch Laden am Ziel: bis zur nächsten Fahrt, höchstens 12 h nach der letzten Etappe
+            let a = first.start, b = min(last.end.addingTimeInterval(12 * 3600), nextStart ?? .distantFuture)
             cs = allCharges.filter { $0.start >= a && $0.start <= b }.sorted { $0.start < $1.start }
         }
         charges = cs
@@ -206,10 +210,12 @@ struct JourneyStats {
         if let a = start, let b = end { travelSec = max(0, b.timeIntervalSince(a)) }
         driveSec = legs.reduce(0) { $0 + $1.duration }
         movingSec = legs.reduce(0) { $0 + $1.movingSec }
-        chargeSec = cs.reduce(0) { $0 + $1.duration }
+        chargeSec = cs.reduce(0) { $0 + ($1.knownDuration ?? 0) }
+        let lastLegEnd = legs.last?.end ?? .distantPast
+        let pauseCharge = cs.filter { $0.start < lastLegEnd }.reduce(0.0) { $0 + ($1.knownDuration ?? 0) }
         var gaps = 0.0
         for (a, b) in zip(legs, legs.dropFirst()) { gaps += max(0, b.start.timeIntervalSince(a.end)) }
-        pauseSec = max(0, gaps - chargeSec)
+        pauseSec = max(0, gaps - pauseCharge)
 
         if movingSec > 30 { avgSpeed = km / movingSec * 3600 }
         if travelSec > 30 { travelSpeed = km / travelSec * 3600 }
@@ -266,7 +272,7 @@ struct JourneyStats {
             case .leg(let k, let t):
                 s.append("Etappe \(k) · \(tripDayFmt.string(from: t.start)) · \(fmt(t.km, 0)) km · \(fmt(t.avgCons, 1)) kWh/100 km")
             case .charge(let c):
-                s.append("\(c.typeName)-Laden · \(tripDayFmt.string(from: c.start)) · \(tripDur(c.duration)) · \(fmt(c.kWh, 1)) kWh")
+                s.append("\(c.typeLabel)-Laden · \(tripDayFmt.string(from: c.start)) · \(c.durText) · \(c.kWhText)")
             case .pause(_, let d):
                 s.append("Pause " + tripDur(d))
             }
@@ -288,7 +294,7 @@ struct JourneyStats {
             case .charge(let c):
                 stop += 1
                 row = ["Laden", "\(stop)", f.string(from: c.start), f.string(from: c.end), "", "", "", "", "",
-                       n(c.socStart, 0), n(c.socEnd, 0), c.typeName, n(c.kWh, 2), n(c.peakKW), n(c.duration / 60, 0)]
+                       n(c.socStart, 0), n(c.socEnd, 0), c.typeName, n(c.kWh, 2), c.peakKW > 0 ? n(c.peakKW) : "", n(c.knownDuration.map { $0 / 60 }, 0)]
             case .pause:
                 continue
             }
@@ -464,7 +470,10 @@ struct JourneyDetailView: View {
     }
 
     private func content(_ j: Journey) -> some View {
-        let st = JourneyStats(legs: j.legs(in: trips.trips), allCharges: charges.charges, skipped: j.skipped(in: trips.trips))
+        let legs: [TripRecord] = j.legs(in: trips.trips)
+        let lastEnd: Date = legs.last?.end ?? .distantFuture
+        let next: Date? = trips.trips.map { $0.start }.filter { $0 >= lastEnd }.min()
+        let st = JourneyStats(legs: legs, allCharges: charges.charges, skipped: j.skipped(in: trips.trips), nextStart: next)
         let avg: Double? = TripStats(trips.trips).avgCons
         let from: Date = Journey.minute(j.from)
         let until: Date? = j.to.map { Journey.minute($0).addingTimeInterval(60) }
@@ -565,7 +574,7 @@ struct JourneyDetailView: View {
         let cs: ChargeStats = st.chargeStats
         return Section("Laden") {
             if st.charges.isEmpty {
-                Text("Zwischen erster und letzter Etappe wurde kein Ladevorgang aufgezeichnet.").font(.footnote).foregroundStyle(.secondary)
+                Text("Für diese Reise wurde kein Ladevorgang aufgezeichnet.").font(.footnote).foregroundStyle(.secondary)
             } else {
                 LabeledContent {
                     Text("\(fmt(cs.ac.kWh, 1)) kWh (\(cs.ac.n)×)")
@@ -578,7 +587,7 @@ struct JourneyDetailView: View {
                     Label("DC", systemImage: "bolt.fill").foregroundStyle(Color.chargeDC)
                 }
                 LabeledContent("Geladen gesamt", value: fmt(cs.total, 1) + " kWh")
-                LabeledContent("Höchste Leistung", value: "max " + fmt(st.peakKW, 0) + " kW")
+                LabeledContent("Höchste Leistung", value: (st.peakKW ?? 0) > 0 ? "max " + fmt(st.peakKW, 0) + " kW" : "–")
             }
         }
     }
@@ -619,7 +628,8 @@ struct JourneyDetailView: View {
     }
 
     private func timelineSection(_ j: Journey, _ st: JourneyStats) -> some View {
-        let multiDay: Bool = !Calendar.current.isDate(st.start ?? j.from, inSameDayAs: st.end ?? j.from)
+        let latest: Date = max(st.end ?? j.from, st.charges.last?.end ?? j.from)
+        let multiDay: Bool = !Calendar.current.isDate(st.start ?? j.from, inSameDayAs: latest)
         return Section("Ablauf") {
             if st.legs.isEmpty {
                 Text(j.isOpen ? "Noch keine Etappe. Neue Fahrten ab \(tripDayFmt.string(from: j.from)) werden automatisch hinzugefügt." : "Keine Fahrten im Zeitraum.")
@@ -659,8 +669,8 @@ struct JourneyDetailView: View {
         return HStack(spacing: 10) {
             Image(systemName: c.isDC ? "bolt.fill" : "powerplug.fill").foregroundStyle(col).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(c.typeName)-Laden · \(time(c.start, multiDay)) · \(tripDur(c.duration))").font(.subheadline.weight(.semibold)).foregroundStyle(col)
-                Text("SoC \(fmt(c.socStart, 0)) → \(fmt(c.socEnd, 0)) % · \(fmt(c.kWh, 1)) kWh · max \(fmt(c.peakKW, 0)) kW")
+                Text("\(c.typeLabel)-Laden · \(time(c.start, multiDay)) · \(c.durText)").font(.subheadline.weight(.semibold)).foregroundStyle(col)
+                Text("SoC \(fmt(c.socStart, 0)) → \(fmt(c.socEnd, 0)) % · \(c.kWhText) · \(c.peakText)")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
         }
@@ -669,7 +679,7 @@ struct JourneyDetailView: View {
     private func actionSection(_ j: Journey, _ st: JourneyStats) -> some View {
         Section {
             ShareLink("Zusammenfassung teilen", item: st.summaryText(name: j.displayName))
-            ShareLink("Als CSV exportieren", item: st.csv)
+            ShareLink("Als CSV exportieren", item: CSVFile(name: "Reise " + j.displayName, text: st.csv), preview: SharePreview("Reise.csv"))
             Button("Bearbeiten") { draft = JourneyDraft(journey: j, isNew: false) }
             Button("Reise löschen", role: .destructive) { confirmDelete = true }
         } footer: {

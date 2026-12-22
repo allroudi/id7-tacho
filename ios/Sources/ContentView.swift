@@ -338,6 +338,7 @@ struct HintLabel: View {
 }
 
 struct EcoCard: View {
+    @State private var confirmEnd = false
     @EnvironmentObject var obd: OBDSession
     let compact: Bool
 
@@ -441,7 +442,10 @@ struct EcoCard: View {
         }
         .foregroundStyle(Color.white.opacity(0.9))
         .contentShape(Rectangle())
-        .onLongPressGesture { UINotificationFeedbackGenerator().notificationOccurred(.success); obd.resetTrip() }
+        .onLongPressGesture { if obd.tripKm >= 0.1 { confirmEnd = true } }
+        .confirmationDialog(obd.tripKm >= 0.5 ? "Fahrt beenden und speichern?" : "Fahrt beenden? Unter 0,5 km wird sie nicht gespeichert.", isPresented: $confirmEnd, titleVisibility: .visible) {
+            Button("Fahrt beenden") { UINotificationFeedbackGenerator().notificationOccurred(.success); obd.resetTrip() }
+        }
     }
 }
 
@@ -795,14 +799,14 @@ struct ConnectionView: View {
                             Text("Nur beim Öffnen prüfen").tag(0); Text("Alle 10 Min. prüfen").tag(1); Text("Immer abfragen").tag(2)
                         }
                     } header: { Text("Abfrage") } footer: {
-                        Text("„Sparsam“ fragt Spannung und Akkutemperatur seltener ab, Tempo und Leistung bleiben so flüssig. Nach etwa 90 Sekunden ohne Antwort pausiert die Abfrage, damit die Steuergeräte schlafen können (Alarmanlage).")
+                        Text("„Sparsam“ fragt Spannung und Akkutemperatur seltener ab, Tempo und Leistung bleiben so flüssig. Nach etwa 90 Sekunden ohne Antwort pausiert die Abfrage, damit die Steuergeräte schlafen können (Alarmanlage).\nDamit auch nach einem Ladestopp bei gesperrtem Display aufgezeichnet wird: Kurzbefehle → Automation → Bluetooth (Auto) oder CarPlay „verbunden“ → „Sofort ausführen“ → „Auto verbinden“.")
                     }
                     Section {
                         Toggle("Straßentyp per GPS", isOn: $loc.enabled)
                         LabeledContent("Status", value: loc.status)
                         Button("Kartencache löschen") { loc.clearCache() }
                     } header: { Text("Straßentyp") } footer: {
-                        Text("An: Während der Fahrt gehen grobe Kachel-Koordinaten (~1 km) ohne Kennung an overpass-api.de (OpenStreetMap); der Server sieht die IP-Adresse. Aus: Erkennung nur über das Tempo.")
+                        Text("An: Während der Fahrt gehen grobe Kachel-Koordinaten (~2 km) ohne Kennung an overpass-api.de (OpenStreetMap); der Server sieht die IP-Adresse. Aus: Erkennung nur über das Tempo.")
                     }
                     Section {
                         TextField("Webhook-URL", text: $haURL).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
