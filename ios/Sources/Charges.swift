@@ -251,6 +251,11 @@ extension OBDSession {
         check(est(cl, 10, 30) == ChargeTable.kW(soc: 10, temp: 30), "fern aller Werte = Tabelle")
         cl.addCarValue(soc: 40, temp: 20, kW: 80)
         check(abs(est(cl, 40, 20) - 80) < 0.5, "eigene Ablesung")
+        var near = ChargeLearner(); near.addCarValue(soc: 74.8, temp: 9, kW: 50)
+        check(abs(est(near, 74.8, 9) - 50) < 0.5, "eigene Ablesung neben eingebautem Wert")
+        var dc = ChargeLearner()
+        for _ in 0..<10 { dc.record(soc: 75, temp: 10, kW: 80) }
+        check(est(dc, 75, 10) > 40, "gemessene Leistung hebt an")
         check((try? JSONDecoder().decode(ChargeLearner.self, from: Data(#"{"bins":{}}"#.utf8))) != nil, "alte Lerndaten")
         var a = TripRecord(); a.km = 10; a.kWh = 2; a.movingSec = 600; a.end = Date().addingTimeInterval(-600)
         var b = TripRecord(); b.km = 5; b.kWh = 1; b.movingSec = 300

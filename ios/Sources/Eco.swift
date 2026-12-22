@@ -185,20 +185,21 @@ struct ChargeLearner: Codable {
     /// Am Auto abgelesene Vergleichswerte, die die App von Anfang an kennt
     static let known = [CarValue(soc: 74.8, temp: 9, kW: 33), CarValue(soc: 73.9, temp: 11, kW: 37)]
 
-    /// Eigene Ablesungen; fest eingebaute nur dort, wo es keine eigene gibt
-    private var readings: [CarValue] {
-        let own = car ?? []
-        return own + Self.known.filter { k in !own.contains { abs($0.soc - k.soc) < 5 && abs($0.temp - k.temp) < 2 } }
-    }
-
     private func weight(_ c: CarValue, _ soc: Double, _ temp: Double) -> Double {
         let ds = (soc - c.soc) / 15, dt = (temp - c.temp) / 7
         let w = exp(-(ds * ds + dt * dt) / 2)
         return w < 0.05 ? 0 : w
     }
 
+    /// Ablesungen mit ihrem Gewicht an dieser Stelle. Eigene verdrängen die fest eingebauten, je näher sie liegen.
+    private func weighted(_ soc: Double, _ temp: Double) -> [(CarValue, Double)] {
+        let own = (car ?? []).map { ($0, weight($0, soc, temp)) }
+        let free = max(0, 1 - own.reduce(0) { $0 + $1.1 })
+        return own + Self.known.map { ($0, weight($0, soc, temp) * free) }
+    }
+
     /// Wie gut ist diese Stelle durch abgelesene Werte belegt (0 = gar nicht)
-    func support(soc: Double, temp: Double) -> Double { readings.reduce(0) { $0 + weight($1, soc, temp) } }
+    func support(soc: Double, temp: Double) -> Double { weighted(soc, temp).reduce(0) { $0 + $1.1 } }
 
     /// Korrektur in kW zur Grundschätzung `prior`
     func correction(soc: Double, temp: Double, prior: (Double, Double) -> Double) -> Double {
@@ -214,14 +215,13 @@ struct ChargeLearner: Codable {
         let learned = sw > 0 ? sr / sw * (sw / (sw + 1)) : 0
         // abgelesene Werte als Verhältnis zur Tabelle: ein Fehler bei Kälte überträgt sich nicht 1:1 auf Wärme
         var cw = 0.0, cr = 0.0
-        for c in readings {
-            let w = weight(c, soc, temp)
-            if w == 0 { continue }
+        for (c, w) in weighted(soc, temp) where w > 0 {
             cw += w; cr += w * log(max(0.4, min(2.5, c.kW / prior(c.soc, c.temp))))
         }
         guard cw > 0 else { return learned }
         let a = min(1, cw)
-        return prior(soc, temp) * (exp(a * cr / cw) - 1) + learned * (1 - a)
+        let read = prior(soc, temp) * (exp(a * cr / cw) - 1)
+        return learned > 0 ? max(read, learned) : read     // gemessene Leistung hebt nur an
     }
 }
 
