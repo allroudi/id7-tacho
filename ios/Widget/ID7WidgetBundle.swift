@@ -48,11 +48,12 @@ struct TachoLiveActivity: Widget {
                     Text(hintText(s)).font(.headline).foregroundStyle(hintColor(s))
                 }
             } compactLeading: {
-                Text(s.speed.map(String.init) ?? "–").font(.headline.weight(.bold)).monospacedDigit()
+                // ohne aktuelles Tempo (Stand, Auto aus) lieber den Ladestand als nur „–“
+                Text(s.speed.map(String.init) ?? s.soc.map { "\($0) %" } ?? "–").font(.headline.weight(.bold)).monospacedDigit()
             } compactTrailing: {
                 // CarPlay zeigt diese kompakte Darstellung: Eco-Hinweis und mögliche Ladeleistung
                 HStack(spacing: 4) {
-                    Text(hintShort(s)).foregroundStyle(hintColor(s))
+                    if s.hint != 0 || s.fast == nil { Text(hintShort(s)).foregroundStyle(hintColor(s)) }
                     if let k = s.fast { Text("\(k) kW").foregroundStyle(.cyan) }
                 }.font(.headline).monospacedDigit()
             } minimal: {

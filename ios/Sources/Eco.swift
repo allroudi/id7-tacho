@@ -161,6 +161,18 @@ struct ChargeLearner: Codable {
 
     var points: Int { bins.values.filter { $0.n >= 10 }.count }
 
+    /// Vom Fahrer abgelesene Werte der Fahrzeuganzeige „Schnellladefähigkeit“
+    struct CarValue: Codable { var soc: Double; var temp: Double; var kW: Double }
+    var car: [CarValue]?
+
+    mutating func addCarValue(soc: Double, temp: Double, kW: Double) {
+        guard (5...250).contains(kW) else { return }
+        var list = car ?? []
+        list.removeAll { abs($0.soc - soc) < 5 && abs($0.temp - temp) < 2 }     // neuer Wert ersetzt den alten
+        list.append(CarValue(soc: soc, temp: temp, kW: kW))
+        car = Array(list.suffix(60))
+    }
+
     mutating func record(soc: Double, temp: Double, kW: Double) {
         guard kW >= 25, kW <= 250, (0...100).contains(soc), (-30...70).contains(temp) else { return }   // nur Gleichstrom-Laden
         let key = "\(Int(soc / 5))_\(Int((temp / 5).rounded(.down)))"
@@ -181,6 +193,17 @@ struct ChargeLearner: Codable {
             let r = max(-0.6 * p, min(0.6 * p, b.kW - p))
             sw += w; sr += w * r
         }
-        return sw > 0 ? sr / sw * (sw / (sw + 1)) : 0
+        let learned = sw > 0 ? sr / sw * (sw / (sw + 1)) : 0
+        // abgelesene Werte zählen voll: bei gleichen Bedingungen kommt genau der Wert des Autos heraus
+        var cw = 0.0, cr = 0.0
+        for c in car ?? [] {
+            let ds = (soc - c.soc) / 15, dt = (temp - c.temp) / 7
+            let w = exp(-(ds * ds + dt * dt) / 2)
+            if w < 0.05 { continue }
+            cw += w; cr += w * (c.kW - prior(c.soc, c.temp))
+        }
+        guard cw > 0 else { return learned }
+        let a = min(1, cw)
+        return cr / cw * a + learned * (1 - a)
     }
 }

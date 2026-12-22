@@ -198,6 +198,8 @@ struct PowerCard: View {
 // MARK: Hochvoltbatterie
 
 struct AkkuCard: View {
+    @State private var askCarValue = false
+    @State private var carValue = ""
     @EnvironmentObject var obd: OBDSession
     var compact = false
     private var col: Color { guard let s = obd.soc else { return Color.white }; return s < 15 ? Color.red : s < 30 ? Color.orange : Color.green }
@@ -233,18 +235,27 @@ struct AkkuCard: View {
                 VStack(spacing: 8) {
                     row(VW.energy, fmt(obd.energyKWh, 1) + " kWh")
                     row(VW.temp, fmt(obd.batTemp, 1) + " °C")
-                    if !obd.charging { row(VW.maxCharge, (obd.fastChargeEstimate.map(String.init) ?? "–") + " kW", Color.cyan) }
+                    if !obd.charging { row(VW.maxCharge + " ✎", (obd.fastChargeEstimate.map(String.init) ?? "–") + " kW", Color.cyan) }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .card()
+        .contentShape(Rectangle())
+        .onTapGesture { if !obd.charging, obd.fastChargeEstimate != nil { carValue = ""; askCarValue = true } }
+        .alert("Wert vom Auto eintragen", isPresented: $askCarValue) {
+            TextField("kW", text: $carValue).keyboardType(.numberPad)
+            Button("Übernehmen") { if let k = Double(carValue) { obd.addCarChargeValue(k) } }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Was zeigt das Auto gerade als Schnellladefähigkeit (kW)? Die Schätzung der App lernt daraus.")
+        }
     }
 
     private var fastLine: some View {
         let fc = obd.fastChargeEstimate.map(String.init) ?? "–"
         return ViewThatFits(in: .horizontal) {
-            Text("\(VW.maxCharge) \(fc) kW").lineLimit(1)
+            Text("\(VW.maxCharge) \(fc) kW ✎").lineLimit(1)
             Text("Laden ≈ \(fc) kW").lineLimit(1)
         }
         .font(.callout.weight(.bold).monospacedDigit()).foregroundStyle(Color.cyan)

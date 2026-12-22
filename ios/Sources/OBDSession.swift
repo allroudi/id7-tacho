@@ -459,6 +459,13 @@ final class OBDSession: ObservableObject {
         if let d = UserDefaults.standard.data(forKey: "id7chg"), let l = try? JSONDecoder().decode(ChargeLearner.self, from: d) { return l }
         return ChargeLearner()
     }()
+    /// Wert aus der Fahrzeuganzeige übernehmen; false, wenn Ladestand oder Akkutemperatur gerade fehlen
+    @discardableResult func addCarChargeValue(_ kW: Double) -> Bool {
+        guard let s = soc, let t = batTemp, (5...250).contains(kW) else { return false }
+        chargeLearner.addCarValue(soc: s, temp: t, kW: kW)
+        if let d = try? JSONEncoder().encode(chargeLearner) { UserDefaults.standard.set(d, forKey: "id7chg") }
+        return true
+    }
     func resetChargeLearning() { chargeLearner = ChargeLearner(); UserDefaults.standard.removeObject(forKey: "id7chg") }
     private var chargeSamples = 0
 
