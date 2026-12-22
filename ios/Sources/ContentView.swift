@@ -371,7 +371,7 @@ struct EcoCard: View {
                 Text(road.short).lineLimit(1).minimumScaleFactor(0.7)
                 if let l = obd.road.limit {                          // Tempolimit laut Karte, wie ein Verkehrsschild
                     Text("\(l)").font(.system(size: 11, weight: .heavy)).foregroundStyle(.black).frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white)).overlay(Circle().stroke(Color.green, lineWidth: 3))
+                        .background(Circle().fill(Color.white)).overlay(Circle().stroke(Color.red, lineWidth: 3))
                         .accessibilityLabel("Tempolimit \(l)")
                 }
                 Text(badgeText).font(.caption2.bold()).padding(.horizontal, 5).background(Capsule().fill(Color.white.opacity(0.15)))
