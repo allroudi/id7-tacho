@@ -445,16 +445,15 @@ final class OBDSession: ObservableObject {
     var soc: Double? { val("soc", maxAge: 120) }
     var outsideTemp: Double? { val("outT", maxAge: 6 * 3600).flatMap { (-50...60).contains($0) ? $0 : nil } }
     var batTemp: Double? { val("batTemp", maxAge: 400).flatMap { (-40...80).contains($0) ? $0 : nil } }
-    /// Geschätzte Schnellladefähigkeit in kW (≈): aus Akku-Temperatur und Ladestand, nur an wenigen Punkten (ca. 5–9 °C, 42–48 %) kalibriert.
-    /// Der echte Wert der Infotainment-Anzeige ist per OBD nicht lesbar. Nur wenn die Temperatur frisch ist und nicht gerade geladen wird.
+    /// Geschätzte Schnellladefähigkeit in kW (≈): Tabelle aus Akkutemperatur und Ladestand, korrigiert durch Ablesungen.
+    /// Der Wert der Infotainment-Anzeige ist per OBD nicht lesbar. Nur mit frischen Werten und nicht während des Ladens.
     var fastChargeEstimate: Int? {
-        guard let t = batTemp, !charging else { return nil }
-        let s = soc ?? 44
-        let k = Self.chargePrior(soc: s, temp: t) + chargeLearner.correction(soc: s, temp: t, prior: { Self.chargePrior(soc: $0, temp: $1) })
-        return Int(max(15, min(200, k)).rounded())
+        guard let t = batTemp, let s = soc, !charging else { return nil }
+        let k = max(5, min(200, Self.chargePrior(soc: s, temp: t) + chargeLearner.correction(soc: s, temp: t, prior: { Self.chargePrior(soc: $0, temp: $1) })))
+        // ohne nahe Vergleichswerte nicht genauer tun, als es ist
+        return chargeLearner.support(soc: s, temp: t) < 0.5 ? Int((k / 5).rounded()) * 5 : Int(k.rounded())
     }
-    /// Grundformel (nur bei ca. 5–9 °C und 42–48 % kalibriert); wird durch gelernte Ladepunkte korrigiert
-    nonisolated static func chargePrior(soc: Double, temp: Double) -> Double { max(15, min(130, 57 + 2.8 * (temp - 5) - 1.6 * (soc - 44))) }
+    nonisolated static func chargePrior(soc: Double, temp: Double) -> Double { ChargeTable.kW(soc: soc, temp: temp) }
     @Published private(set) var chargeLearner: ChargeLearner = {
         if let d = UserDefaults.standard.data(forKey: "id7chg"), let l = try? JSONDecoder().decode(ChargeLearner.self, from: d) { return l }
         return ChargeLearner()

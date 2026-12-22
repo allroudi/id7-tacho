@@ -69,7 +69,7 @@ enum VW {
     static let regen = "Rekuperation"
     static let charging = "Ladeleistung"
     static let chargingIdle = "Ladevorgang aktiv"
-    static let maxCharge = "max. Ladeleistung ≈"
+    static let maxCharge = "Schnellladefähigkeit ≈"
     static let consumption = "Verbrauch"
     static let efficiency = "Effizienz"
     static let ecoSpeed = "Eco-Tempo"
@@ -248,7 +248,7 @@ struct AkkuCard: View {
             Button("Übernehmen") { if let k = Double(carValue) { obd.addCarChargeValue(k) } }
             Button("Abbrechen", role: .cancel) {}
         } message: {
-            Text("Was zeigt das Auto gerade als Schnellladefähigkeit (kW)? Die Schätzung der App lernt daraus.")
+            Text("Die App schätzt \(obd.fastChargeEstimate.map(String.init) ?? "–") kW. Was zeigt das Auto? Bitte im Stand ablesen und sofort eintragen.")
         }
     }
 
@@ -932,9 +932,10 @@ struct LabView: View {
                 if !obd.scanResults.isEmpty { Button("Treffer kopieren") { UIPasteboard.general.string = obd.scanResults.joined(separator: "\n") } }
             }
             Section("Schnellladeschätzung") {
-                Text("Beim Gleichstrom-Laden (ab 25 kW) lernt die App die echte Ladeleistung je Ladestand und Akkutemperatur und korrigiert damit die Schätzung „max. Ladeleistung ≈“. Je mehr Ladevorgänge, desto besser. Ein schwacher Lader (z. B. 50 kW) kann die Schätzung nach unten ziehen.").font(.footnote).foregroundStyle(.secondary)
+                Text("Schätzung aus Akkutemperatur und Ladestand, kein Messwert des Autos. Am genauesten wird sie durch abgelesene Werte: auf die Batteriekarte tippen und die kW aus dem Auto eintragen. Beim Gleichstrom-Laden gemessene Leistung kann die Schätzung nur anheben.").font(.footnote).foregroundStyle(.secondary)
                 LabeledContent("Gelernte Messpunkte", value: "\(obd.chargeLearner.points)")
-                if obd.chargeLearner.points > 0 { Button("Gelerntes zurücksetzen", role: .destructive) { obd.resetChargeLearning() } }
+                LabeledContent("Eigene Autowerte", value: "\(obd.chargeLearner.car?.count ?? 0)")
+                if obd.chargeLearner.points > 0 || !(obd.chargeLearner.car ?? []).isEmpty { Button("Gelerntes zurücksetzen", role: .destructive) { obd.resetChargeLearning() } }
             }
             Section("Mitschnitt") {
                 Text("Schreibt in festem Takt eine Zeile mit Tempo, Ladestand, Leistung, Batterietemperatur und den gewählten Kennungen. Läuft auch während der Fahrt, ist aber nur lesend.").font(.footnote).foregroundStyle(.secondary)

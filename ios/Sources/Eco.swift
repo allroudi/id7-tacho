@@ -182,28 +182,73 @@ struct ChargeLearner: Codable {
         bins[key] = b
     }
 
-    /// Korrektur in kW zur Grundschätzung `prior` und ihr Gewicht (0…1)
+    /// Am Auto abgelesene Vergleichswerte, die die App von Anfang an kennt
+    static let known = [CarValue(soc: 74.8, temp: 9, kW: 33), CarValue(soc: 73.9, temp: 11, kW: 37)]
+
+    /// Eigene Ablesungen; fest eingebaute nur dort, wo es keine eigene gibt
+    private var readings: [CarValue] {
+        let own = car ?? []
+        return own + Self.known.filter { k in !own.contains { abs($0.soc - k.soc) < 5 && abs($0.temp - k.temp) < 2 } }
+    }
+
+    private func weight(_ c: CarValue, _ soc: Double, _ temp: Double) -> Double {
+        let ds = (soc - c.soc) / 15, dt = (temp - c.temp) / 7
+        let w = exp(-(ds * ds + dt * dt) / 2)
+        return w < 0.05 ? 0 : w
+    }
+
+    /// Wie gut ist diese Stelle durch abgelesene Werte belegt (0 = gar nicht)
+    func support(soc: Double, temp: Double) -> Double { readings.reduce(0) { $0 + weight($1, soc, temp) } }
+
+    /// Korrektur in kW zur Grundschätzung `prior`
     func correction(soc: Double, temp: Double, prior: (Double, Double) -> Double) -> Double {
+        // Laden an der Säule ist nur eine Untergrenze (die Säule kann schwächer sein als das Auto)
         var sw = 0.0, sr = 0.0
         for b in bins.values where b.n >= 10 {
             let ds = (soc - b.soc) / 7, dt = (temp - b.temp) / 6
             let w = exp(-(ds * ds + dt * dt) / 2)
             if w < 0.05 { continue }
             let p = prior(b.soc, b.temp)
-            let r = max(-0.6 * p, min(0.6 * p, b.kW - p))
-            sw += w; sr += w * r
+            sw += w; sr += w * max(0, min(0.6 * p, b.kW - p))
         }
         let learned = sw > 0 ? sr / sw * (sw / (sw + 1)) : 0
-        // abgelesene Werte zählen voll: bei gleichen Bedingungen kommt genau der Wert des Autos heraus
+        // abgelesene Werte als Verhältnis zur Tabelle: ein Fehler bei Kälte überträgt sich nicht 1:1 auf Wärme
         var cw = 0.0, cr = 0.0
-        for c in car ?? [] {
-            let ds = (soc - c.soc) / 15, dt = (temp - c.temp) / 7
-            let w = exp(-(ds * ds + dt * dt) / 2)
-            if w < 0.05 { continue }
-            cw += w; cr += w * (c.kW - prior(c.soc, c.temp))
+        for c in readings {
+            let w = weight(c, soc, temp)
+            if w == 0 { continue }
+            cw += w; cr += w * log(max(0.4, min(2.5, c.kW / prior(c.soc, c.temp))))
         }
         guard cw > 0 else { return learned }
         let a = min(1, cw)
-        return cr / cw * a + learned * (1 - a)
+        return prior(soc, temp) * (exp(a * cr / cw) - 1) + learned * (1 - a)
+    }
+}
+
+/// Grundwerte der Schnellladefähigkeit in kW je Akkutemperatur und Ladestand (dazwischen linear).
+/// Die Zeilen 0 und 10 °C passen zu Ablesungen am Auto; 30 °C ist an eine veröffentlichte Ladekurve angelehnt;
+/// -10 und 20 °C sind interpolierte Annahmen.
+enum ChargeTable {
+    static let socs: [Double] = [10, 25, 30, 45, 60, 75, 90]
+    static let temps: [Double] = [-10, 0, 10, 20, 30]
+    static let values: [[Double]] = [
+        [25, 23, 22, 18, 14, 10, 8],
+        [50, 47, 45, 38, 28, 20, 12],
+        [85, 78, 75, 65, 48, 35, 20],
+        [135, 135, 128, 105, 85, 65, 40],
+        [170, 175, 165, 130, 110, 90, 60],
+    ]
+
+    private static func cell(_ x: Double, _ axis: [Double]) -> (Int, Double) {
+        let v = max(axis[0], min(axis[axis.count - 1], x))
+        let i = min(axis.count - 2, max(0, (axis.lastIndex { $0 <= v }) ?? 0))
+        return (i, (v - axis[i]) / (axis[i + 1] - axis[i]))
+    }
+
+    static func kW(soc: Double, temp: Double) -> Double {
+        let (i, ft) = cell(temp, temps), (j, fs) = cell(soc, socs)
+        let low = values[i][j] * (1 - fs) + values[i][j + 1] * fs
+        let high = values[i + 1][j] * (1 - fs) + values[i + 1][j + 1] * fs
+        return low * (1 - ft) + high * ft
     }
 }

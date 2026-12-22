@@ -50,7 +50,7 @@ struct TachoLiveActivity: Widget {
                 else { Image(systemName: "bolt.fill").foregroundStyle(.cyan) }
             } compactTrailing: {
                 HStack(spacing: 6) {
-                    if let k = s.fast { Text("\(k) kW").foregroundStyle(.cyan) }
+                    if let k = s.fast { Text(s.charging == true ? "\(k) kW" : "≈\(k) kW").foregroundStyle(.cyan) }
                     if let t = s.batTemp { Text("\(t)°") }
                 }.font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             } minimal: {

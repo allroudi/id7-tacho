@@ -243,6 +243,15 @@ extension OBDSession {
         check(gap(60, 50, nil, nil, 0, false, false) == nil, "Ladestand fällt")
         let old = #"[{"id":"6A0E1C2B-0000-4000-8000-00000000B001","start":0,"end":600,"kWh":2,"peakKW":10}]"#
         check((try? JSONDecoder().decode([ChargeRecord].self, from: Data(old.utf8)))?.first?.isEstimated == false, "altes charges.json")
+        check(abs(ChargeTable.kW(soc: 45, temp: 7) - 57) < 1 && abs(ChargeTable.kW(soc: 75, temp: 9) - 33.5) < 1, "Ladetabelle Eichpunkte")
+        check(ChargeTable.kW(soc: 0, temp: -40) == 25 && ChargeTable.kW(soc: 100, temp: 60) == 60, "Ladetabelle Ränder")
+        func est(_ l: ChargeLearner, _ s: Double, _ t: Double) -> Double { ChargeTable.kW(soc: s, temp: t) + l.correction(soc: s, temp: t, prior: { ChargeTable.kW(soc: $0, temp: $1) }) }
+        var cl = ChargeLearner()
+        check(abs(est(cl, 74.8, 9) - 33) < 2 && abs(est(cl, 73.9, 11) - 37) < 2, "bekannte Autowerte")
+        check(est(cl, 10, 30) == ChargeTable.kW(soc: 10, temp: 30), "fern aller Werte = Tabelle")
+        cl.addCarValue(soc: 40, temp: 20, kW: 80)
+        check(abs(est(cl, 40, 20) - 80) < 0.5, "eigene Ablesung")
+        check((try? JSONDecoder().decode(ChargeLearner.self, from: Data(#"{"bins":{}}"#.utf8))) != nil, "alte Lerndaten")
         var a = TripRecord(); a.km = 10; a.kWh = 2; a.movingSec = 600; a.end = Date().addingTimeInterval(-600)
         var b = TripRecord(); b.km = 5; b.kWh = 1; b.movingSec = 300
         let t = mergeTrips(a, b)
