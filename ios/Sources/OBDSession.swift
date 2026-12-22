@@ -214,9 +214,13 @@ final class OBDSession: ObservableObject {
         guard linkUp, let sp = speed, power != nil else { return }
         if reconSince != nil, now.timeIntervalSince(lastLive) > 60 { reconSince = nil }
         lastLive = now
-        guard var s = seen else {
-            // erster Start nach dem Update: ohne Ankerwerte lässt sich eine alte offene Ladung nicht ergänzen
+        if seen == nil {
+            // erster Start nach dem Update: eine alte offene Ladung abschließen, Vergleichswert aus den gespeicherten Fahrten holen
             if let c = curCharge, now.timeIntervalSince(c.end) > 600 { finishCharge() }
+            backfillCharges(now)
+            seen = baselineFromTrips(now)
+        }
+        guard var s = seen else {
             var f = LastSeen(t: now); updateAnchors(&f); seen = f; return
         }
         if s.t.timeIntervalSince(now) > 60 { s = LastSeen(t: now) }      // Uhr wurde zurückgestellt: Zeitstempel unbrauchbar
@@ -247,6 +251,29 @@ final class OBDSession: ObservableObject {
         if let o = odoStanding, !odoDirty { s.odo = o; s.kmSinceOdo = 0 } else { s.kmSinceOdo += sp * dt / 3600 }
         updateAnchors(&s)
         seen = s
+    }
+    private func baselineFromTrips(_ now: Date) -> LastSeen? {
+        let last = cur.km > 0 && cur.socEnd != nil ? cur : trips.trips.first
+        guard curCharge == nil, let t = last, let v = t.socEnd, v > 0, now.timeIntervalSince(t.end) < 48 * 3600 else { return nil }
+        return LastSeen(t: t.end, soc: SeenAnchor(v: v, t: t.end, chargeID: nil, chargeKWh: 0), odo: t.odoEnd)
+    }
+    /// Einmalig nach dem Update: Ladestand zwischen zwei Fahrten der letzten 24 h gestiegen, aber keine Ladung erfasst.
+    private func backfillCharges(_ now: Date) {
+        let list = Array(trips.trips.prefix(6))          // neueste zuerst
+        for (next, prev) in zip(list, list.dropFirst()).reversed() where now.timeIntervalSince(next.start) < 24 * 3600 {
+            guard let a = prev.socEnd, a > 0, let b = next.socStart, next.start.timeIntervalSince(prev.end) > 600,
+                  !charges.charges.contains(where: { $0.start >= prev.end.addingTimeInterval(-60) && $0.start <= next.start }) else { continue }
+            var moved = false
+            if let x = prev.odoEnd, let y = next.odoStart { moved = y - x > 2 }
+            guard b - a >= (moved ? 8 : 5) else { continue }
+            let cap = TripStats.usableCapacity(live: nil, soc: nil, trips: trips.trips) ?? 77
+            var c = ChargeRecord()
+            c.start = prev.end; c.end = next.start; c.socStart = a; c.socEnd = b
+            c.kWh = (b - a) / 100 * cap; c.estKWh = c.kWh; c.timeUncertain = true
+            if c.kWh / (next.start.timeIntervalSince(prev.end) / 3600) > 11.5 { c.dcHint = true }
+            charges.add(c, tripStarts: trips.trips.map { $0.start })
+            sendChargeToHA(c)
+        }
     }
     private func updateAnchors(_ s: inout LastSeen) {
         let recent = Date().addingTimeInterval(-60)
