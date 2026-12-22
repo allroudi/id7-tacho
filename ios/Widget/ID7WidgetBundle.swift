@@ -22,9 +22,6 @@ private func hintText(_ s: TachoAttributes.ContentState) -> String {
     default: return "Stillstand"
     }
 }
-private func hintShort(_ s: TachoAttributes.ContentState) -> String {
-    switch s.hint { case 2: return "↓\(s.delta)"; case 1: return "✓"; default: return "–" }
-}
 
 struct TachoLiveActivity: Widget {
     var body: some WidgetConfiguration {
