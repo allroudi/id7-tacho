@@ -19,9 +19,11 @@ struct Journey: Codable, Identifiable, Equatable, Hashable {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return n.isEmpty ? "Reise vom " + journeyShortFmt.string(from: from) : n
     }
-    var rangeText: String {
-        guard let t = to else { return "seit " + journeyDateFmt.string(from: from) }
-        return journeyRangeFmt.string(from: from, to: max(from, t))
+    /// Zeitraum laut Etappen: Beginn der ersten bis Ende der letzten (ohne Etappen: die eingestellten Daten)
+    func rangeText(_ legs: [TripRecord]) -> String {
+        let start = legs.first?.start ?? from
+        guard let t = to else { return "seit " + journeyStartFmt.string(from: start) }
+        return journeyRangeFmt.string(from: start, to: max(start, legs.last?.end ?? t))
     }
     /// Die Datumsauswahl arbeitet minutengenau: „Von 08:00“ gilt ab 08:00:00, „Bis 18:30“ bis einschließlich 18:30:59
     /// (sonst fällt z. B. eine Fahrt um 23:59:30 heraus, wenn die Auswahl die Sekunden auf 0 setzt).
@@ -56,9 +58,9 @@ struct JourneyDraft: Identifiable {
 }
 
 private let journeyShortFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "d. MMM"; return f }()
-private let journeyDateFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateStyle = .medium; f.timeStyle = .none; return f }()
+private let journeyStartFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateStyle = .medium; f.timeStyle = .short; return f }()
 private let journeyTimeFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "HH:mm"; return f }()
-private let journeyRangeFmt: DateIntervalFormatter = { let f = DateIntervalFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateStyle = .medium; f.timeStyle = .none; return f }()
+private let journeyRangeFmt: DateIntervalFormatter = { let f = DateIntervalFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateStyle = .medium; f.timeStyle = .short; return f }()
 
 // MARK: - Speicher
 
@@ -110,16 +112,10 @@ final class JourneyStore: ObservableObject {
             guard pause < 14 * 3600 || (pause < 36 * 3600 && dayKm >= 150), newest.start.timeIntervalSince(t.start) <= 14 * 86400 else { break }
             oldest = t
         }
-        var j = Journey(from: cal.startOfDay(for: oldest.start))
-        if !cal.isDateInToday(newest.start) { j.to = endOfDay(newest.start) }
+        // Start = Beginn der ersten Etappe, Ende = Ende der letzten (im Dialog änderbar, auch „läuft noch“)
+        var j = Journey(from: oldest.start)
+        j.to = newest.end
         return j
-    }
-
-    nonisolated static func endOfDay(_ d: Date) -> Date {
-        let cal = Calendar.current
-        let start = cal.startOfDay(for: d)
-        let next = cal.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
-        return next.addingTimeInterval(-1)
     }
 }
 
@@ -340,7 +336,7 @@ struct JourneySection: View {
                         .background(Color.green.opacity(0.25), in: Capsule()).foregroundStyle(.green)
                 }
             }
-            Text(j.rangeText).font(.caption).foregroundStyle(.secondary)
+            Text(j.rangeText(j.legs(in: trips))).font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 4) {
                 Text("\(st.n) Etappen · \(fmt(st.km, 0)) km ·").foregroundStyle(.secondary)
                 Text("\(fmt(st.avgCons, 1)) kWh/100 km").foregroundStyle(col)
@@ -415,8 +411,8 @@ struct JourneyEditView: View {
     private var openBinding: Binding<Bool> {
         Binding(get: { j.to == nil }, set: { open in
             if open { j.to = nil; return }
-            let last: Date? = inRange.last(where: { !j.excluded.contains($0.id) })?.start
-            j.to = max(j.from, last.map { JourneyStore.endOfDay($0) } ?? Date())
+            let last: Date? = trips.filter { $0.start >= Journey.minute(j.from) && !j.excluded.contains($0.id) }.max { $0.start < $1.start }?.end
+            j.to = max(j.from, last ?? Date())
         })
     }
     private var toBinding: Binding<Date> { Binding(get: { j.to ?? Date() }, set: { j.to = $0 }) }
@@ -513,7 +509,7 @@ struct JourneyDetailView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(j.displayName).font(.title2.weight(.bold))
                 HStack {
-                    Text(j.rangeText).font(.subheadline).foregroundStyle(.secondary)
+                    Text(j.rangeText(j.legs(in: trips.trips))).font(.subheadline).foregroundStyle(.secondary)
                     if j.isOpen {
                         Text("läuft noch").font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 1)
                             .background(Color.green.opacity(0.25), in: Capsule()).foregroundStyle(.green)
