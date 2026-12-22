@@ -42,8 +42,6 @@ final class OBDSession: ObservableObject {
         PID(key: "voltage", group: "bms", cmd: "221E3B", every: 2, optional: false) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) / 4 : nil },
         PID(key: "soc", group: "bms", cmd: "22028C", every: 8, optional: false) { b in
             b.count >= 1 ? max(0, min(100, Double(b[0]) * 20.4 / 46 - 6.4)) : nil },
-        // Dynamische Ladegrenze des Batteriemanagements in A (16 Bit / 5); mal Spannung = was der Akku gerade annimmt
-        PID(key: "chgI", group: "bms", cmd: "221E1B", every: 8, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) / 5 : nil },
         PID(key: "batTemp", group: "bms", cmd: "222A0B", every: 8, optional: false) { b in b.count >= 1 ? Double(b[0]) / 2 - 40 : nil },
         PID(key: "range", group: "e710", cmd: "222AB6", every: 60, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) : nil },
         PID(key: "range2", group: "e710", cmd: "222AB5", every: 60, optional: true) { b in b.count >= 2 ? Double(Int(b[0]) * 256 + Int(b[1])) : nil },
@@ -445,13 +443,6 @@ final class OBDSession: ObservableObject {
     }
     var voltage: Double? { val("voltage", maxAge: 40) }
     var soc: Double? { val("soc", maxAge: 120) }
-    /// Vom Akku gemeldete Ladegrenze in kW (Spannung × Ladestrom-Grenze)
-    var bmsChargeKW: Int? {
-        guard let i = val("chgI", maxAge: 120), let v = voltage, (1...1000).contains(i) else { return nil }
-        return Int((v * i / 1000).rounded())
-    }
-    /// Anzeigewert der Schnellladefähigkeit: gemeldete Grenze, sonst Schätzung
-    var maxChargeKW: Int? { charging ? nil : (bmsChargeKW ?? fastChargeEstimate) }
     var outsideTemp: Double? { val("outT", maxAge: 6 * 3600).flatMap { (-50...60).contains($0) ? $0 : nil } }
     var batTemp: Double? { val("batTemp", maxAge: 400).flatMap { (-40...80).contains($0) ? $0 : nil } }
     /// Geschätzte Schnellladefähigkeit in kW (≈): aus Akku-Temperatur und Ladestand, nur an wenigen Punkten (ca. 5–9 °C, 42–48 %) kalibriert.
@@ -562,7 +553,7 @@ final class OBDSession: ObservableObject {
                 let v = 92 + 18 * sin(t / 6)
                 let now = Date()
                 self.values["speed"] = (v, now); self.values["voltage"] = (352, now); self.values["current"] = (80 + 40 * sin(t / 6), now)
-                self.values["torque"] = (210 * sin(t / 6) + 40, now); self.values["rpm"] = (3200 + 900 * sin(t / 6), now); self.values["soc"] = (ProcessInfo.processInfo.arguments.contains("-demo-low") ? 18 : 62, now); self.values["batTemp"] = (14.5, now); self.values["chgI"] = (190, now); self.values["outT"] = (6.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
+                self.values["torque"] = (210 * sin(t / 6) + 40, now); self.values["rpm"] = (3200 + 900 * sin(t / 6), now); self.values["soc"] = (ProcessInfo.processInfo.arguments.contains("-demo-low") ? 18 : 62, now); self.values["batTemp"] = (14.5, now); self.values["outT"] = (6.5, now); self.values["range"] = (310, now); self.values["energy"] = (52.3, now)
                 self.setStatus("Verbunden: Demo ✓")
                 t += 1
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -626,7 +617,7 @@ final class OBDSession: ObservableObject {
             soc: soc.map { Int($0.rounded()) }, rangeKm: rangeKm.map { Int($0.rounded()) },
             hint: hint, delta: delta, eff: st.eff, ecoSpeed: st.vopt, connected: link.state == .ready && !sleeping,
             cons: cur.avgCons.map { ($0 * 10).rounded() / 10 },
-            fast: charging ? power.map { Int((-$0).rounded()) } : maxChargeKW, charging: charging,
+            fast: charging ? power.map { Int((-$0).rounded()) } : fastChargeEstimate, charging: charging,
             batTemp: batTemp.map { Int($0.rounded()) })
         lastEff = st.eff
         live.update(cs, appActive: UIApplication.shared.applicationState == .active)

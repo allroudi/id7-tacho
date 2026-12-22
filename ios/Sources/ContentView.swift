@@ -69,7 +69,7 @@ enum VW {
     static let regen = "Rekuperation"
     static let charging = "Ladeleistung"
     static let chargingIdle = "Ladevorgang aktiv"
-    static let maxCharge = "max. Ladeleistung"
+    static let maxCharge = "max. Ladeleistung ≈"
     static let consumption = "Verbrauch"
     static let efficiency = "Effizienz"
     static let ecoSpeed = "Eco-Tempo"
@@ -235,14 +235,14 @@ struct AkkuCard: View {
                 VStack(spacing: 8) {
                     row(VW.energy, fmt(obd.energyKWh, 1) + " kWh")
                     row(VW.temp, fmt(obd.batTemp, 1) + " °C")
-                    if !obd.charging { row(VW.maxCharge + (obd.bmsChargeKW == nil ? " ≈ ✎" : ""), (obd.maxChargeKW.map(String.init) ?? "–") + " kW", Color.cyan) }
+                    if !obd.charging { row(VW.maxCharge + " ✎", (obd.fastChargeEstimate.map(String.init) ?? "–") + " kW", Color.cyan) }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .card()
         .contentShape(Rectangle())
-        .onTapGesture { if !obd.charging, obd.bmsChargeKW == nil, obd.fastChargeEstimate != nil { carValue = ""; askCarValue = true } }
+        .onTapGesture { if !obd.charging, obd.fastChargeEstimate != nil { carValue = ""; askCarValue = true } }
         .alert("Wert vom Auto eintragen", isPresented: $askCarValue) {
             TextField("kW", text: $carValue).keyboardType(.numberPad)
             Button("Übernehmen") { if let k = Double(carValue) { obd.addCarChargeValue(k) } }
@@ -253,11 +253,10 @@ struct AkkuCard: View {
     }
 
     private var fastLine: some View {
-        let fc = obd.maxChargeKW.map(String.init) ?? "–"
-        let est = obd.bmsChargeKW == nil
+        let fc = obd.fastChargeEstimate.map(String.init) ?? "–"
         return ViewThatFits(in: .horizontal) {
-            Text("\(VW.maxCharge) \(est ? "≈ " : "")\(fc) kW\(est ? " ✎" : "")").lineLimit(1)
-            Text("Laden \(est ? "≈ " : "")\(fc) kW").lineLimit(1)
+            Text("\(VW.maxCharge) \(fc) kW ✎").lineLimit(1)
+            Text("Laden ≈ \(fc) kW").lineLimit(1)
         }
         .font(.callout.weight(.bold).monospacedDigit()).foregroundStyle(Color.cyan)
     }
