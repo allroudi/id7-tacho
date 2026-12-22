@@ -50,13 +50,15 @@ struct TachoLiveActivity: Widget {
             } compactLeading: {
                 Text(s.speed.map(String.init) ?? "–").font(.headline.weight(.bold)).monospacedDigit()
             } compactTrailing: {
-                Text(hintShort(s)).font(.headline).foregroundStyle(hintColor(s))
+                // CarPlay zeigt diese kompakte Darstellung: Eco-Hinweis und mögliche Ladeleistung
+                HStack(spacing: 4) {
+                    Text(hintShort(s)).foregroundStyle(hintColor(s))
+                    if let k = s.fast { Text("\(k) kW").foregroundStyle(.cyan) }
+                }.font(.headline).monospacedDigit()
             } minimal: {
                 Text(s.speed.map(String.init) ?? "–").font(.caption.weight(.bold)).monospacedDigit()
             }
         }
-        // eigene Ansicht für die CarPlay-Übersicht (und Apple Watch) statt nur Tempo und Haken
-        .supplementalActivityFamilies([.small])
     }
 }
 
