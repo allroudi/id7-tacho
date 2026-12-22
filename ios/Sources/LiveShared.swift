@@ -15,7 +15,8 @@ struct TachoAttributes: ActivityAttributes {
         var connected: Bool
         var cons: Double? = nil  // Ø kWh/100 km der laufenden Fahrt
         var fast: Int? = nil     // mögliche Schnellladeleistung kW (≈); beim Laden die echte Ladeleistung
-        var charging: Bool? = nil
+        var charging: Bool?
+        var batTemp: Int? = nil = nil
     }
     var name: String = "ID.7"
 }

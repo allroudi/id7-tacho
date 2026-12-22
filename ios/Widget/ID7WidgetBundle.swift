@@ -48,15 +48,14 @@ struct TachoLiveActivity: Widget {
                     Text(hintText(s)).font(.headline).foregroundStyle(hintColor(s))
                 }
             } compactLeading: {
-                // ohne aktuelles Tempo (Stand) ein Blitz als Hinweis auf die Ladeleistung rechts daneben
-                if let v = s.speed { Text(String(v)).font(.headline.weight(.bold)).monospacedDigit() }
+                // CarPlay zeigt diese kompakte Darstellung: Tempo (Farbe = Eco-Hinweis), Ladeleistung, Akkutemperatur
+                if let v = s.speed { Text(String(v)).font(.headline.weight(.bold)).monospacedDigit().foregroundStyle(s.hint == 0 ? Color.white : hintColor(s)) }
                 else { Image(systemName: "bolt.fill").foregroundStyle(.cyan) }
             } compactTrailing: {
-                // CarPlay zeigt diese kompakte Darstellung: Eco-Hinweis und mögliche Ladeleistung
-                HStack(spacing: 4) {
-                    if s.hint != 0 || s.fast == nil { Text(hintShort(s)).foregroundStyle(hintColor(s)) }
+                HStack(spacing: 6) {
                     if let k = s.fast { Text("\(k) kW").foregroundStyle(.cyan) }
-                }.font(.headline).monospacedDigit()
+                    if let t = s.batTemp { Text("\(t)°") }
+                }.font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             } minimal: {
                 Text(s.speed.map(String.init) ?? "–").font(.caption.weight(.bold)).monospacedDigit()
             }

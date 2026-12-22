@@ -617,7 +617,8 @@ final class OBDSession: ObservableObject {
             soc: soc.map { Int($0.rounded()) }, rangeKm: rangeKm.map { Int($0.rounded()) },
             hint: hint, delta: delta, eff: st.eff, ecoSpeed: st.vopt, connected: link.state == .ready && !sleeping,
             cons: cur.avgCons.map { ($0 * 10).rounded() / 10 },
-            fast: charging ? power.map { Int((-$0).rounded()) } : fastChargeEstimate, charging: charging)
+            fast: charging ? power.map { Int((-$0).rounded()) } : fastChargeEstimate, charging: charging,
+            batTemp: batTemp.map { Int($0.rounded()) })
         lastEff = st.eff
         live.update(cs, appActive: UIApplication.shared.applicationState == .active)
     }
