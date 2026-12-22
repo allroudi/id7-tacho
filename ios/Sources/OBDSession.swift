@@ -951,14 +951,19 @@ final class OBDSession: ObservableObject {
         if let w = waiter { waiter = nil; w.resume(throwing: OBDError.disconnected) }
     }
 
+    /// Adapter zurücksetzen und einrichten – beim Verbinden und nach jedem Ruhemodus (er kann selbst geschlafen haben)
+    private func initAdapter() async throws {
+        setStatus("Initialisiere Adapter …")
+        for c in ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1"] {
+            let r = try await send(c, timeout: c == "ATZ" ? 6 : 3)
+            log("\(c) → \(r.replacingOccurrences(of: "\r", with: " ").trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+        group = ""
+    }
+
     private func run() async {
         do {
-            setStatus("Initialisiere Adapter …")
-            for c in ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1"] {
-                let r = try await send(c, timeout: c == "ATZ" ? 6 : 3)
-                log("\(c) → \(r.replacingOccurrences(of: "\r", with: " ").trimmingCharacters(in: .whitespacesAndNewlines))")
-            }
-            group = ""
+            try await initAdapter()
             odoStanding = nil; odoDirty = false; timeoutStreak = 0
             var cycle = 0
             var skip: [String: Int] = [:], backoff: [String: Int] = [:]
@@ -1034,7 +1039,10 @@ final class OBDSession: ObservableObject {
                         defer { sleeping = false }          // auch bei Abbruch oder Fehler während des Schlafens
                         let woke = try await sleepUntilWake()
                         quietSince = nil; idle = 0; skip = [:]
-                        if woke { setStatus("Verbunden: \(link.deviceName) ✓") }
+                        if woke {
+                            try await initAdapter()      // schlägt das fehl, startet die Schleife neu (catch unten)
+                            cycle = 0                    // alles sofort lesen
+                        }
                         continue
                     }
                     setStatus("Verbunden – Auto antwortet nicht (Zündung/Ready?)")
